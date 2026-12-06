@@ -35,6 +35,15 @@ async function shot(page: Page, info: TestInfo, name: string) {
   await page.screenshot({ path: info.outputPath(`${name}-${info.project.name}.png`) });
 }
 
+/** The id of the demo's 25,000-message conversation, from the API. */
+async function largeConversation(page: Page): Promise<string> {
+  const res = await page.request.get(`${server.url}/api/conversations`);
+  const list = (await res.json()) as { conversations: { id: string; items: number }[] };
+  const big = list.conversations.find((c) => c.items >= 20_000);
+  if (!big) throw new Error("the demo has no large conversation; run scripts/demo.sh --prepare");
+  return big.id;
+}
+
 const rows = (page: Page) => page.getByTestId("conversation-row");
 const isPhone = (info: TestInfo) => info.project.name === "iphone";
 
@@ -69,10 +78,12 @@ test("list: recent and A–Z, search by name or number", async ({ page }, info) 
   const search = page.getByLabel("Search conversations");
   await search.fill("kinds");
   await expect(rows(page)).toHaveCount(2);
-  // Digits match a number however it is written: (206) 555-0121 is Theo.
-  await search.fill("2065550121");
+  // Digits match a number however it is written: the last seven digits of
+  // the large conversation's (invented) number find it, and only it.
+  const largeId = await largeConversation(page);
+  await search.fill("5550121");
   await expect(rows(page)).toHaveCount(1);
-  await expect(rows(page).first()).toContainText("(206) 555-0121");
+  await expect(rows(page).first()).toHaveAttribute("data-id", largeId);
   await search.fill("nobody-matches-this");
   await expect(page.getByText("No conversations match.")).toBeVisible();
   await search.fill("");
@@ -112,8 +123,9 @@ test("the 25,000-message conversation scrolls to the top and back", async ({ pag
   test.setTimeout(120_000);
   const others = recordOrigins(page, server.url);
   await signIn(page, server.url);
-  const big = row(page, "(206) 555-0121");
-  await big.click();
+  await rows(page)
+    .and(page.locator(`[data-id="${await largeConversation(page)}"]`))
+    .click();
   const transcript = page.getByTestId("transcript");
   await expect(transcript).toHaveAttribute("data-total", /^2\d{4}$/);
   // The newest message is #25000.

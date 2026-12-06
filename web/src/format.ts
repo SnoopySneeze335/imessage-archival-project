@@ -72,7 +72,7 @@ export function exactTime(ms: number | null): string {
   return ms == null ? "Date unknown" : exactFmt.format(ms);
 }
 
-/** "+12065550120" → "(206) 555-0120"; anything else as it is. */
+/** A +1 number with ten digits as "(NNN) NNN-NNNN"; anything else as it is. */
 export function formatAddress(address: string): string {
   const m = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(address);
   return m ? `(${m[1]}) ${m[2]}-${m[3]}` : address;

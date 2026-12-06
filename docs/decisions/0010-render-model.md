@@ -75,9 +75,15 @@ its counts to the archive's own:
   only;
 - attachments per file, by on-items-visible, on-items-hidden and
   on-reactions, with each file state;
-- voice messages by what they hold;
-- reaction rows as adds and removals, and what each removal matched;
+- voice messages by what they hold, and voice files on ordinary messages;
+- reaction rows as adds and removals, and what each removal matched, both
+  on targets in the archive and on missing ones;
 - replies on items, on reactions and self-referencing.
+
+Each way these must add up is listed in the report's `sums`, with the total,
+the sum of its parts and whether they match; the table marks any that do
+not with "DIFFERS", and the demo test asserts every one (added in 4a-2,
+after the 4a-1 re-check found two that did not).
 
 The 4a-1 real check showed these were needed
 (`docs/reference/README.md#render-check-baseline`). Empty messages carry

@@ -156,6 +156,8 @@ what they cover; to reverse one, add a new record that supersedes it.
   (databases, blobs, derived, exports) and the two-archives guard.
 - [0010](docs/decisions/0010-render-model.md): the view module,
   `check-render`, the demo archive and its coverage test.
+- [0011](docs/decisions/0011-conversation-loading.md): the conversation
+  index, the list, windows of items by position, and where the theme lives.
 
 ## Dependencies
 
