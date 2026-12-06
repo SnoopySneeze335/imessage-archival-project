@@ -8,13 +8,13 @@
 //! Each item carries the layout the app draws it with: where a sender's run
 //! of bubbles starts and ends, and where a time separator goes.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::Result;
 use rusqlite::Connection;
 use serde::Serialize;
 
-use super::{Body, Item, Timeline, load};
+use super::{Body, Item, REPLIES_WHERE, Timeline, load};
 
 /// The id of the conversation that holds messages in no chat.
 pub const UNFILED: &str = "unfiled";
@@ -36,6 +36,32 @@ pub struct Index {
     pub key: (i64, i64),
     timeline: Timeline,
     chats: BTreeMap<i64, ChatInfo>,
+    /// Message id → its conversation and position there (the first, for an
+    /// item in several).
+    positions: HashMap<i64, (Option<i64>, usize)>,
+}
+
+/// Most replies one thread request returns.
+pub const MAX_THREAD: usize = 500;
+
+/// An item with where it sits, so the app can jump to it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Located {
+    /// A chat id, or "unfiled".
+    pub conversation: String,
+    pub index: usize,
+    #[serde(flatten)]
+    pub item: Item,
+}
+
+/// A thread: its original (when in the archive) and its replies, oldest
+/// first.
+#[derive(Debug, Clone, Serialize)]
+pub struct Thread {
+    pub original: Option<Located>,
+    pub replies: Vec<Located>,
+    /// Every reply, including any past [`MAX_THREAD`].
+    pub total: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -147,10 +173,20 @@ impl Index {
                 c.group |= c.addresses.len() > 1;
             }
         }
+        let mut positions = HashMap::new();
+        for (chat, ids) in &timeline.chats {
+            for (i, id) in ids.iter().enumerate() {
+                positions.entry(*id).or_insert((Some(*chat), i));
+            }
+        }
+        for (i, id) in timeline.unfiled.iter().enumerate() {
+            positions.entry(*id).or_insert((None, i));
+        }
         Ok(Self {
             key,
             timeline,
             chats,
+            positions,
         })
     }
 
@@ -224,6 +260,58 @@ impl Index {
     }
 
     /// Items `start..end` of a conversation, with their layout.
+    fn locate(&self, items: Vec<Item>) -> Vec<Located> {
+        items
+            .into_iter()
+            .filter_map(|item| {
+                let (chat, index) = *self.positions.get(&item.id)?;
+                Some(Located {
+                    conversation: chat.map_or_else(|| UNFILED.to_owned(), |c| c.to_string()),
+                    index,
+                    item,
+                })
+            })
+            .collect()
+    }
+
+    /// The thread whose original is `guid`, or `None` when the archive has
+    /// neither that message nor any reply to it.
+    pub fn thread(&self, db: &Connection, guid: &str) -> Result<Option<Thread>> {
+        let original: Option<i64> = db
+            .query_row("SELECT id FROM message WHERE guid = ?1", [guid], |r| {
+                r.get(0)
+            })
+            .map(Some)
+            .or_else(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                e => Err(e),
+            })?;
+        let total: i64 = db.query_row(
+            &format!("SELECT COUNT(*) FROM message m WHERE {REPLIES_WHERE}"),
+            [guid],
+            |r| r.get(0),
+        )?;
+        if original.is_none() && total == 0 {
+            return Ok(None);
+        }
+        let mut stmt = db.prepare(&format!(
+            "SELECT m.id FROM message m WHERE {REPLIES_WHERE}
+             ORDER BY m.sent_at, m.id LIMIT {MAX_THREAD}"
+        ))?;
+        let ids: Vec<i64> = stmt
+            .query_map([guid], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        let original = match original {
+            Some(id) => self.locate(load(db, &[id])?).pop(),
+            None => None,
+        };
+        Ok(Some(Thread {
+            original,
+            replies: self.locate(load(db, &ids)?),
+            total: total as usize,
+        }))
+    }
+
     pub fn window(
         &self,
         db: &Connection,
@@ -320,6 +408,10 @@ mod tests {
             edited: false,
             recovered: false,
             reply_to: None,
+            quote: None,
+            thread_replies: 0,
+            history: Vec::new(),
+            unsent_parts: Vec::new(),
             effect: None,
             reactions: Vec::new(),
             features: Vec::new(),

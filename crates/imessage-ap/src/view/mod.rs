@@ -47,6 +47,10 @@ pub const FEATURES: &[(&str, &str)] = &[
     ("attachment", "At least one attachment"),
     ("attachments_multiple", "Several attachments in one message"),
     ("audio_message", "A voice message recorded in Messages"),
+    (
+        "parts",
+        "Text and attachments of one message as separate bubbles, in their original order",
+    ),
     ("balloon:url", "A link preview, drawn from stored data only"),
     (
         "balloon:app",
@@ -56,10 +60,23 @@ pub const FEATURES: &[(&str, &str)] = &[
     // Message flags.
     ("edited", "Edited after sending"),
     (
+        "edit_history",
+        "Earlier versions of an edited message, shown under \"Edited\"",
+    ),
+    (
+        "unsent_part",
+        "Part of a message unsent, the rest kept: a note under it",
+    ),
+    (
         "recovered",
         "Deleted on the phone, recovered from Recently Deleted",
     ),
     ("reply", "A reply to an earlier message"),
+    ("reply:quote", "The quoted original above a reply"),
+    (
+        "thread",
+        "A message others replied to: \"N replies\" opens the thread",
+    ),
     (
         "effect:bubble",
         "Sent with a bubble effect (slam, loud, gentle, invisible ink)",
@@ -196,16 +213,7 @@ pub const FEATURES: &[(&str, &str)] = &[
 pub const PENDING: &[(&str, &str)] = &[
     (
         "link_preview:content",
-        "4b: title, summary and site parsed from payload_data",
-    ),
-    (
-        "edit_history",
-        "4b: earlier versions of an edited message, from message_edit",
-    ),
-    ("reply:quote", "4b: the quoted original above a reply"),
-    (
-        "parts",
-        "4b: text and attachments of one message in their original order",
+        "4b-2: title, summary and site parsed from payload_data",
     ),
     (
         "attachment:url",
@@ -239,6 +247,12 @@ pub enum Body {
         /// The app's bundle ID, for app balloons.
         app: Option<String>,
         audio_message: bool,
+        /// The message in its original order: each part is its own bubble,
+        /// and reactions and reply quotes name a part by its position here.
+        parts: Vec<Part>,
+        /// Why the message has nothing to show (`problem:empty:` reason
+        /// without its prefix), so the UI can say so.
+        empty: Option<&'static str>,
     },
     Unsent {
         /// It was a voice message.
@@ -255,6 +269,61 @@ pub enum Body {
     Unknown {
         item_type: i64,
     },
+}
+
+/// One part of a message. Parts are numbered as iOS numbers a message's
+/// body: each text run and each attachment placeholder (U+FFFC) in order.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Part {
+    Text {
+        text: String,
+    },
+    /// A shown attachment: its position in `attachments`.
+    Attachment {
+        index: usize,
+    },
+    /// An attachment iOS hides: keeps its number, not drawn.
+    Hidden,
+    /// A placeholder with no attachment record (`file:no_record`).
+    NoRecord,
+    /// A link preview or app balloon.
+    Balloon,
+}
+
+/// The original a reply quotes.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Quote {
+    pub guid: String,
+    /// `false` when the original is in no imported backup: the UI says
+    /// "Message not available".
+    pub available: bool,
+    pub from_me: bool,
+    pub sender: Option<HandleView>,
+    /// The quoted part's text, at most [`QUOTE_CHARS`] characters.
+    pub text: Option<String>,
+    /// The quoted part's media kind when it is an attachment, `voice` for a
+    /// voice message, `link` or `app` for a balloon.
+    pub media: Option<&'static str>,
+    /// The original's body kind: `message`, `unsent`, `event` or `unknown`.
+    pub body: &'static str,
+}
+
+/// Longest quoted text, in characters.
+pub const QUOTE_CHARS: usize = 200;
+
+/// Every version of one edited part, oldest first; the last is current.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct PartHistory {
+    pub part: usize,
+    pub versions: Vec<Version>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Version {
+    /// Milliseconds since 1970, UTC.
+    pub at: i64,
+    pub text: String,
 }
 
 /// A raw address. Names come in Milestone 4d.
@@ -303,8 +372,16 @@ pub struct Item {
     pub body: Body,
     pub edited: bool,
     pub recovered: bool,
-    /// GUID of the message replied to.
+    /// GUID of the message replied to (the thread's original).
     pub reply_to: Option<String>,
+    /// The original, for replies.
+    pub quote: Option<Quote>,
+    /// Replies to this message: "N replies" opens the thread.
+    pub thread_replies: usize,
+    /// Earlier versions of edited parts.
+    pub history: Vec<PartHistory>,
+    /// Parts unsent after sending, by number.
+    pub unsent_parts: Vec<usize>,
     /// The expressive send style's bundle ID.
     pub effect: Option<String>,
     pub reactions: Vec<ReactionView>,
@@ -364,6 +441,7 @@ struct Row {
     group_title: Option<String>,
     associated_type: Option<i64>,
     reply_to: Option<String>,
+    reply_to_part: Option<String>,
     balloon: Option<String>,
     effect: Option<String>,
     audio: bool,
@@ -382,9 +460,16 @@ fn placeholders(n: usize) -> String {
 
 /// Loads the items for `ids`, in the order given.
 pub fn load(db: &Connection, ids: &[i64]) -> Result<Vec<Item>> {
+    load_with(db, ids, true)
+}
+
+/// Loads items; `context` adds what is read from other messages and tables
+/// (quotes, thread counts, edit history, unsent parts). Quoted originals
+/// are loaded without it, so quotes never nest.
+fn load_with(db: &Connection, ids: &[i64], context: bool) -> Result<Vec<Item>> {
     let mut out = Vec::with_capacity(ids.len());
     for chunk in ids.chunks(CHUNK) {
-        out.extend(load_chunk(db, chunk)?);
+        out.extend(load_chunk(db, chunk, context)?);
     }
     Ok(out)
 }
@@ -396,7 +481,7 @@ fn handle_view(id: Option<i64>, address: Option<String>) -> Option<HandleView> {
     }
 }
 
-fn load_chunk(db: &Connection, ids: &[i64]) -> Result<Vec<Item>> {
+fn load_chunk(db: &Connection, ids: &[i64], context: bool) -> Result<Vec<Item>> {
     let ph = placeholders(ids.len());
     let mut rows: HashMap<i64, Row> = HashMap::with_capacity(ids.len());
     {
@@ -405,7 +490,7 @@ fn load_chunk(db: &Connection, ids: &[i64]) -> Result<Vec<Item>> {
                     m.text, m.subject, m.item_type, m.group_action_type, m.other_handle_id, ho.address,
                     m.group_title, m.associated_message_type, m.reply_to_guid, m.balloon_bundle_id,
                     m.expressive_send_style_id, m.is_audio_message, m.is_unsent, m.is_recovered_deleted,
-                    m.edited_at,
+                    m.edited_at, m.reply_to_part,
                     EXISTS (SELECT 1 FROM message_version v
                             WHERE v.message_id = m.id AND v.attributed_body IS NOT NULL)
              FROM message m
@@ -436,7 +521,8 @@ fn load_chunk(db: &Connection, ids: &[i64]) -> Result<Vec<Item>> {
                 unsent: r.get(19)?,
                 recovered: r.get(20)?,
                 edited: r.get::<_, Option<i64>>(21)?.is_some(),
-                has_body: r.get(22)?,
+                reply_to_part: r.get(22)?,
+                has_body: r.get(23)?,
             };
             rows.insert(row.id, row);
         }
@@ -451,12 +537,271 @@ fn load_chunk(db: &Connection, ids: &[i64]) -> Result<Vec<Item>> {
         .collect();
     let existing = existing_guids(db, &reply_targets)?;
 
+    let mut originals: HashMap<String, Item> = HashMap::new();
+    let mut threads: HashMap<String, usize> = HashMap::new();
+    let mut histories: HashMap<i64, Vec<PartHistory>> = HashMap::new();
+    let mut unsent: HashMap<i64, Vec<usize>> = HashMap::new();
+    if context {
+        let targets: Vec<&str> = reply_targets
+            .iter()
+            .copied()
+            .filter(|g| existing.contains(*g))
+            .collect();
+        let target_ids = ids_for_guids(db, &targets)?;
+        originals = load_with(db, &target_ids, false)?
+            .into_iter()
+            .map(|i| (i.guid.clone(), i))
+            .collect();
+        threads = thread_counts(db, &guids)?;
+        let edited: Vec<i64> = rows.values().filter(|r| r.edited).map(|r| r.id).collect();
+        histories = edit_histories(db, &edited)?;
+        // Read for every message: iOS need not mark a partly unsent one
+        // as edited.
+        unsent = unsent_parts(db, ids)?;
+    }
+
     let mut out = Vec::with_capacity(ids.len());
     for id in ids {
         let Some(row) = rows.remove(id) else { continue };
         let atts = attachments.get(id).cloned().unwrap_or_default();
         let reacts = reactions.get(&row.guid).cloned().unwrap_or_default();
-        out.push(build(row, atts, reacts, &existing));
+        let quote = row
+            .reply_to
+            .as_deref()
+            .filter(|g| *g != row.guid)
+            .map(|g| quote(g, originals.get(g), row.reply_to_part.as_deref()));
+        let ctx = Context {
+            quote,
+            thread_replies: threads.remove(&row.guid).unwrap_or(0),
+            history: histories.remove(id).unwrap_or_default(),
+            unsent_parts: unsent.remove(id).unwrap_or_default(),
+        };
+        out.push(build(row, atts, reacts, &existing, ctx));
+    }
+    Ok(out)
+}
+
+/// What an item takes from other messages and tables.
+#[derive(Default)]
+struct Context {
+    quote: Option<Quote>,
+    thread_replies: usize,
+    history: Vec<PartHistory>,
+    unsent_parts: Vec<usize>,
+}
+
+/// The part a reply names: `reply_to_part` is `part:start:length` (or just
+/// `part`); anything unreadable means part 0.
+pub(crate) fn reply_part(raw: Option<&str>) -> usize {
+    raw.and_then(|p| p.split(':').next())
+        .and_then(|p| p.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+fn truncate(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((i, _)) => format!("{}…", text[..i].trim_end()),
+        None => text.to_owned(),
+    }
+}
+
+/// The quote above a reply: the named part of the original, or the first
+/// part when the number is past its last one.
+fn quote(guid: &str, original: Option<&Item>, part: Option<&str>) -> Quote {
+    let Some(o) = original else {
+        return Quote {
+            guid: guid.to_owned(),
+            available: false,
+            from_me: false,
+            sender: None,
+            text: None,
+            media: None,
+            body: "message",
+        };
+    };
+    let mut q = Quote {
+        guid: guid.to_owned(),
+        available: true,
+        from_me: o.from_me,
+        sender: o.sender.clone(),
+        text: None,
+        media: None,
+        body: match o.body {
+            Body::Message { .. } => "message",
+            Body::Unsent { .. } => "unsent",
+            Body::Event { .. } => "event",
+            Body::Unknown { .. } => "unknown",
+        },
+    };
+    if let Body::Message {
+        text,
+        subject,
+        attachments,
+        balloon,
+        audio_message,
+        parts,
+        ..
+    } = &o.body
+    {
+        let n = reply_part(part);
+        let chosen = parts.get(n).or_else(|| parts.first());
+        match chosen {
+            Some(Part::Text { text }) => q.text = Some(truncate(text, QUOTE_CHARS)),
+            Some(Part::Attachment { index }) => {
+                q.media = Some(if *audio_message {
+                    "voice"
+                } else {
+                    attachments.get(*index).map_or("other", |a| a.media)
+                });
+            }
+            Some(Part::NoRecord) => q.media = Some(if *audio_message { "voice" } else { "other" }),
+            Some(Part::Balloon) => {
+                q.media = Some(if *balloon == Some("url") {
+                    "link"
+                } else {
+                    "app"
+                });
+                q.text = text.as_deref().map(|t| truncate(t, QUOTE_CHARS));
+            }
+            Some(Part::Hidden) | None => {
+                q.text = text
+                    .as_deref()
+                    .or(subject.as_deref())
+                    .map(|t| truncate(t, QUOTE_CHARS));
+            }
+        }
+    }
+    q
+}
+
+fn ids_for_guids(db: &Connection, guids: &[&str]) -> Result<Vec<i64>> {
+    let mut out = Vec::new();
+    for chunk in guids.chunks(CHUNK) {
+        let mut stmt = db.prepare_cached(&format!(
+            "SELECT id FROM message WHERE guid IN ({})",
+            placeholders(chunk.len())
+        ))?;
+        let mut q = stmt.query(params_from_iter(chunk))?;
+        while let Some(r) = q.next()? {
+            out.push(r.get(0)?);
+        }
+    }
+    Ok(out)
+}
+
+/// SQL for the replies to one original: messages naming it as their
+/// thread's original, not the original itself and not reactions.
+pub(crate) const REPLIES_WHERE: &str = "m.reply_to_guid = ?1 AND m.guid <> ?1
+    AND NOT EXISTS (SELECT 1 FROM reaction r WHERE r.message_id = m.id)";
+
+/// Replies per original GUID, for originals among `guids`.
+fn thread_counts(db: &Connection, guids: &[&str]) -> Result<HashMap<String, usize>> {
+    let mut out = HashMap::new();
+    for chunk in guids.chunks(CHUNK) {
+        let mut stmt = db.prepare_cached(&format!(
+            "SELECT m.reply_to_guid, COUNT(*) FROM message m
+             WHERE m.reply_to_guid IN ({}) AND m.guid <> m.reply_to_guid
+               AND NOT EXISTS (SELECT 1 FROM reaction r WHERE r.message_id = m.id)
+             GROUP BY m.reply_to_guid",
+            placeholders(chunk.len())
+        ))?;
+        let mut q = stmt.query(params_from_iter(chunk))?;
+        while let Some(r) = q.next()? {
+            out.insert(r.get(0)?, r.get::<_, i64>(1)? as usize);
+        }
+    }
+    Ok(out)
+}
+
+/// Every version of each edited part from `message_edit`, oldest first.
+fn edit_histories(db: &Connection, ids: &[i64]) -> Result<HashMap<i64, Vec<PartHistory>>> {
+    let mut out: HashMap<i64, Vec<PartHistory>> = HashMap::new();
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    let mut stmt = db.prepare_cached(&format!(
+        "SELECT message_id, part, edited_at, text FROM message_edit
+         WHERE message_id IN ({}) ORDER BY message_id, part, edited_at",
+        placeholders(ids.len())
+    ))?;
+    let mut q = stmt.query(params_from_iter(ids))?;
+    while let Some(r) = q.next()? {
+        let parts = out.entry(r.get(0)?).or_default();
+        let part = r.get::<_, i64>(1)? as usize;
+        let version = Version {
+            at: r.get::<_, i64>(2)? / 1_000_000,
+            text: r.get(3)?,
+        };
+        match parts.last_mut() {
+            Some(h) if h.part == part => h.versions.push(version),
+            _ => parts.push(PartHistory {
+                part,
+                versions: vec![version],
+            }),
+        }
+    }
+    Ok(out)
+}
+
+/// Parts unsent while the rest of the message stayed, from the current
+/// version's `message_summary_info` (`rp`). A message whose every part was
+/// unsent is drawn as unsent instead.
+fn unsent_parts(db: &Connection, ids: &[i64]) -> Result<HashMap<i64, Vec<usize>>> {
+    let mut out = HashMap::new();
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    for (id, info) in current_versions(db, ids, "message_summary_info")? {
+        let Ok(plist::Value::Dictionary(root)) =
+            plist::Value::from_reader(std::io::Cursor::new(info))
+        else {
+            continue;
+        };
+        let parts: Vec<usize> = root
+            .get("rp")
+            .and_then(plist::Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_unsigned_integer().map(|n| n as usize))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !parts.is_empty() {
+            out.insert(id, parts);
+        }
+    }
+    Ok(out)
+}
+
+/// One blob column of each message's current version: the version held by
+/// the newest backup (decision 0004). Messages whose current version has no
+/// value are left out.
+pub(crate) fn current_versions(
+    db: &Connection,
+    ids: &[i64],
+    column: &'static str,
+) -> Result<Vec<(i64, Vec<u8>)>> {
+    debug_assert!(matches!(column, "message_summary_info" | "payload_data"));
+    let mut out = Vec::new();
+    let mut stmt = db.prepare_cached(&format!(
+        "SELECT v.message_id, v.{column} FROM message_version v
+         JOIN message_version_source vs ON vs.version_id = v.id
+         JOIN source s ON s.id = vs.source_id
+         WHERE v.message_id IN ({})
+         ORDER BY v.message_id, s.backup_date DESC, v.id DESC",
+        placeholders(ids.len())
+    ))?;
+    let mut q = stmt.query(params_from_iter(ids))?;
+    let mut last = None;
+    while let Some(r) = q.next()? {
+        let id: i64 = r.get(0)?;
+        if last == Some(id) {
+            continue;
+        }
+        last = Some(id);
+        if let Some(blob) = r.get::<_, Option<Vec<u8>>>(1)? {
+            out.push((id, blob));
+        }
     }
     Ok(out)
 }
@@ -799,6 +1144,7 @@ fn build(
     attachments: Vec<(AttachmentView, bool)>,
     reactions: Vec<RawReaction>,
     existing: &HashSet<String>,
+    ctx: Context,
 ) -> Item {
     let mut f: Vec<&'static str> = Vec::new();
     let body = if row.item_type == 0 {
@@ -888,6 +1234,7 @@ fn build(
             {
                 f.push("problem:unknown_associated_type");
             }
+            let mut empty = None;
             if text.is_none()
                 && subject.is_none()
                 && visible.is_empty()
@@ -900,7 +1247,7 @@ fn build(
                     .text
                     .as_deref()
                     .is_some_and(|t| !t.replace('\u{FFFC}', "").is_empty());
-                f.push(if !attachments.is_empty() {
+                let reason = if !attachments.is_empty() {
                     "problem:empty:only_hidden_attachments"
                 } else if blank {
                     "problem:empty:blank_text"
@@ -908,7 +1255,13 @@ fn build(
                     "problem:empty:body_undecoded"
                 } else {
                     "problem:empty:no_body"
-                });
+                };
+                f.push(reason);
+                empty = reason.strip_prefix("problem:empty:");
+            }
+            let parts = split_parts(row.text.as_deref(), &attachments, balloon.is_some());
+            if parts.iter().filter(|p| !matches!(p, Part::Hidden)).count() > 1 {
+                f.push("parts");
             }
             Body::Message {
                 text,
@@ -918,6 +1271,8 @@ fn build(
                 balloon,
                 app,
                 audio_message: row.audio,
+                parts,
+                empty,
             }
         }
     } else if let Some(event) = event_kind(&row) {
@@ -940,6 +1295,20 @@ fn build(
 
     if row.edited && !row.unsent {
         f.push("edited");
+        if !ctx.history.is_empty() {
+            f.push("edit_history");
+        }
+    }
+    let unsent_parts = if row.unsent {
+        Vec::new()
+    } else {
+        ctx.unsent_parts
+    };
+    if !unsent_parts.is_empty() {
+        f.push("unsent_part");
+    }
+    if ctx.thread_replies > 0 {
+        f.push("thread");
     }
     if row.recovered {
         f.push("recovered");
@@ -949,6 +1318,8 @@ fn build(
         f.push("reply");
         if !existing.contains(target) {
             f.push("problem:reply_target_missing");
+        } else if ctx.quote.as_ref().is_some_and(|q| q.available) {
+            f.push("reply:quote");
         }
     }
     let effect = row.effect.clone().filter(|e| !e.is_empty());
@@ -1001,10 +1372,71 @@ fn build(
         edited: row.edited && !row.unsent,
         recovered: row.recovered,
         reply_to,
+        quote: ctx.quote,
+        thread_replies: ctx.thread_replies,
+        history: if row.edited && !row.unsent {
+            ctx.history
+        } else {
+            Vec::new()
+        },
+        unsent_parts,
         effect,
         reactions,
         features: f,
     }
+}
+
+fn next_record(
+    attachments: &[(AttachmentView, bool)],
+    records: &mut usize,
+    visible: &mut usize,
+) -> Part {
+    let Some((_, hidden)) = attachments.get(*records) else {
+        return Part::NoRecord;
+    };
+    *records += 1;
+    if *hidden {
+        Part::Hidden
+    } else {
+        *visible += 1;
+        Part::Attachment {
+            index: *visible - 1,
+        }
+    }
+}
+
+/// A message's parts in order. Each attachment placeholder (U+FFFC) in the
+/// text takes the next attachment record, or is `NoRecord` when there are
+/// none left; text between placeholders is a part when it is not blank.
+/// Records beyond the placeholders follow at the end. A balloon is one
+/// part: its text is the link, or a placeholder for the app.
+fn split_parts(
+    text: Option<&str>,
+    attachments: &[(AttachmentView, bool)],
+    balloon: bool,
+) -> Vec<Part> {
+    if balloon {
+        return vec![Part::Balloon];
+    }
+    let mut parts = Vec::new();
+    let mut records = 0usize;
+    let mut visible = 0usize;
+    let mut runs = text.unwrap_or("").split('\u{FFFC}').peekable();
+    while let Some(run) = runs.next() {
+        let run = run.trim();
+        if !run.is_empty() {
+            parts.push(Part::Text {
+                text: run.to_owned(),
+            });
+        }
+        if runs.peek().is_some() {
+            parts.push(next_record(attachments, &mut records, &mut visible));
+        }
+    }
+    while records < attachments.len() {
+        parts.push(next_record(attachments, &mut records, &mut visible));
+    }
+    parts
 }
 
 /// The `&'static` label for `prefix:name`, from [`FEATURES`].
@@ -1074,6 +1506,66 @@ mod tests {
                 assert_ne!(reaction_label(r), "unknown", "{k}");
             }
         }
+    }
+
+    fn att(hidden: bool) -> (AttachmentView, bool) {
+        (
+            AttachmentView {
+                guid: String::new(),
+                name: None,
+                mime_type: None,
+                media: "web_image",
+                state: "ok",
+                sha256: None,
+                bytes: None,
+            },
+            hidden,
+        )
+    }
+
+    #[test]
+    fn parts_follow_the_placeholders() {
+        let text = |t: &str| Part::Text { text: t.into() };
+        // Text, a photo, more text.
+        assert_eq!(
+            split_parts(Some("Look \u{FFFC} here"), &[att(false)], false),
+            [text("Look"), Part::Attachment { index: 0 }, text("here")]
+        );
+        // A hidden attachment keeps its number; the next shown one is index 0.
+        assert_eq!(
+            split_parts(Some("\u{FFFC}\u{FFFC}"), &[att(true), att(false)], false),
+            [Part::Hidden, Part::Attachment { index: 0 }]
+        );
+        // More placeholders than records; more records than placeholders.
+        assert_eq!(
+            split_parts(Some("a\u{FFFC}"), &[], false),
+            [text("a"), Part::NoRecord]
+        );
+        assert_eq!(
+            split_parts(None, &[att(false), att(false)], false),
+            [Part::Attachment { index: 0 }, Part::Attachment { index: 1 }]
+        );
+        // Blank text is no part; a balloon is one part.
+        assert_eq!(split_parts(Some("  \n "), &[], false), []);
+        assert_eq!(
+            split_parts(Some("https://example.com"), &[], true),
+            [Part::Balloon]
+        );
+    }
+
+    #[test]
+    fn reply_parts_and_quotes() {
+        assert_eq!(reply_part(Some("1:0:1")), 1);
+        assert_eq!(reply_part(Some("2")), 2);
+        assert_eq!(reply_part(Some("x")), 0);
+        assert_eq!(reply_part(None), 0);
+        let long = "é".repeat(QUOTE_CHARS + 5);
+        let t = truncate(&long, QUOTE_CHARS);
+        assert_eq!(t.chars().count(), QUOTE_CHARS + 1);
+        assert!(t.ends_with('…'));
+        assert_eq!(truncate("short", QUOTE_CHARS), "short");
+        let q = quote("g", None, Some("0"));
+        assert!(!q.available && q.text.is_none());
     }
 
     #[test]
