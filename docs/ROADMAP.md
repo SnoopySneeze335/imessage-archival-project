@@ -86,13 +86,14 @@ the demo archive of invented data; real-data checks are counts only
 - [x] Check: the databases and derived files moved to the SSD paths, `stats --json` matches the baseline, `derive --plan` shows 0 pending: 23,120 derived files and 6.30 GB unchanged, archive.db identical, no stats differences (2026-11-17; [notes](reference/README.md#render-check-baseline))
 - [x] Check: `check-render` on the real archive: 371,159 messages = 355,107 items + 16,052 reactions, 0 render errors (2026-11-17; [notes](reference/README.md#render-check-baseline))
 - [x] Six counts from that run explained or split in `check-render` details: empty messages by reason and `file:no_record`; attachments per file; unlisted chats; reaction removals; replies on reactions; missing reply originals
-- [ ] Check: `check-render --json` again: the six breakdowns reconcile with `stats` (empty reasons, 66 missing files, 113 voice messages, 119 unlisted chats, removal rows, 4,128 replies on reactions)
+- [x] Check: `check-render --json` again: 4 of the 6 breakdowns reconcile with `stats` (empty reasons, 66 missing files, 119 unlisted chats, 4,128 replies on reactions); the 2 gaps (voice messages, reaction rows) moved to 4a-2 (2026-12-06; [notes](reference/README.md#render-check-baseline))
 
 **4a-2: conversation list and view**
 
 - [ ] Conversation list, recent and alphabetical, with search at the top (filters by name or number); chats with no items are not listed (counted by `check-render`)
 - [ ] Conversation view: bubbles, grouping, time separators, virtualized 10,000+ messages
 - [ ] Light and dark mode with manual toggle; phone layout
+- [ ] `check-render` parts sum exactly to the totals (voice messages, reaction rows), with demo cases for an unsent voice message, a voice file on a non-voice message, and a reaction whose target is missing, covered by the add-up test
 
 **4b: every message kind**
 

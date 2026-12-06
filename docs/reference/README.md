@@ -196,3 +196,38 @@ test that the parts add up to the totals.
    them a reaction also points at (`target_missing_also_reacted_to`). The demo
    has a case. Milestone 4b draws these replies with a "message not
    available" quote, not as an error.
+
+### 4a-1 re-check (2026-12-06)
+
+Second run on the real archive. Totals are unchanged: 371,159 messages =
+355,107 items + 16,052 reactions, 0 render errors. Four of the six
+breakdowns reconcile; two are known counting gaps in `check-render`, to be
+fixed in 4a-2.
+
+Reconciles:
+
+- **Empty messages:** 37, all `blank_text`; `no_body`, `body_undecoded` and
+  `only_hidden_attachments` are 0. The reasons sum to the total. The 6 fewer
+  than the 43 in the first run match the placeholder change (`file:no_record`
+  is 19).
+- **Missing files:** `missing_on_messages` 66 = 47 on visible items + 19 on
+  hidden items; `no_path_on_messages` 2. The 47 visible files sit on 38 items
+  (`file:missing` 38). Visible, hidden, reaction and ownerless files sum to
+  the 27,694 records.
+- **Unlisted chats:** 1,002 - 883 = 119 = 118 `no_messages` + 1
+  `reactions_only`.
+- **Replies on reactions:** 69,091 on items + 4,128 on reactions + 0 self
+  references = 73,219 with `reply_to_guid`. 306 replies have a missing
+  original (57 distinct, 9 also reacted to).
+
+Known counting gaps, not explained:
+
+1. **Voice messages.** `details.audio_messages` parts sum to 115 (109 voice
+   + 4 other media + 2 unsent) against `audio_message` 113. The 2 unsent are
+   the likely difference, but this is not confirmed. Also `media:voice` is
+   110 against `details.audio_messages.voice` 109, with no known cause.
+2. **Reaction rows.** 15,921 adds + 62 removals = 15,983 of 16,052 rows. The
+   69 `target_missing` rows are counted in neither adds nor removals. All 62
+   removals are `removals_without_add`, and `reaction:removed` is 0, as
+   predicted.
+
