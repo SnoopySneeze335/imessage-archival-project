@@ -6,7 +6,7 @@ completes them.
 
 ## Next up
 
-1. **Milestone 4: Viewer**: 4b-1 in review; then 4b-2, 4c, 4d.
+1. **Milestone 4: Viewer**: 4b-2 in review; then 4c, 4d.
 2. **Milestone 5: Search**.
 
 ## 1. Foundation
@@ -105,7 +105,7 @@ the demo archive of invented data; real-data checks are counts only
 - [x] Edits: "Edited" opens earlier versions; parts unsent while the rest stayed; unsent and recovered placeholders; system events
 - [x] `file:no_record` placeholder; each `problem:empty:*` reason drawn as a bubble with a note (decision 0012)
 - [x] `view::PENDING` 4b-1 entries built (`parts`, `edit_history`, `reply:quote`), with demo examples; new sums for replies, edits and reactions per part
-- [ ] Check: `check-render --json` on the real archive: every sum holds, `reply:quote` 68,785 ([notes](reference/README.md#4b-1-what-the-next-run-should-show))
+- [x] Check: `check-render --json` on the real archive: every sum holds, `reply:quote` 68,785; 15,910 of 15,921 reactions on the part they name (2026-12-06; [notes](reference/README.md#4b-1-2026-12-06))
 
 **4b-2: link previews, app balloons, effects**
 
