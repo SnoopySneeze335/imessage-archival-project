@@ -388,6 +388,71 @@ fn kinds_chat(b: &mut Builder) {
         (t + 240, "Meet at 9:30 at the east gate".into()),
     ];
 
+    b.label(
+        c,
+        "edit_history",
+        "edited once; tap Edited for the original",
+    );
+    let i = b.push(Some(c), rowan, Some("Bring two headlamps".into()));
+    let t = b.s.messages[i].date;
+    b.s.messages[i].date_edited = t + 90;
+    b.s.messages[i].text_only_in_body = true;
+    b.s.messages[i].edit_history = vec![
+        (t, "Bring a headlamp".into()),
+        (t + 90, "Bring two headlamps".into()),
+    ];
+
+    b.label(
+        c,
+        "unsent_part",
+        "a photo unsent from a message, its text kept",
+    );
+    let i = b.push(Some(c), me, Some("The view from the ridge".into()));
+    b.s.messages[i].unsent_parts = vec![1];
+
+    b.label(
+        c,
+        "parts",
+        "text, a photo and more text: three bubbles; a heart on the photo",
+    );
+    let i = b.push(
+        Some(c),
+        rowan,
+        Some("Trailhead map \u{FFFC} parking is on the left".into()),
+    );
+    b.add_file(
+        i,
+        "IMG_2301.PNG",
+        "image/png",
+        "public.png",
+        Some(png(9)),
+        true,
+        false,
+    );
+    let parted = b.s.messages[i].guid.clone();
+    b.react(c, me, &parted, Tapback::Loved, false);
+    let last = b.s.messages.len() - 1;
+    b.s.messages[last].associated_message_guid = Some(format!("p:1/{parted}"));
+
+    b.label(
+        c,
+        "reply:quote",
+        "a reply quoting the photo (part 1) of the message above",
+    );
+    b.reply(c, me, &parted, "Saved the map, thanks");
+    let last = b.s.messages.len() - 1;
+    b.s.messages[last].thread_originator_part = Some("1:0:1".into());
+
+    b.label(
+        c,
+        "thread",
+        "a message with three replies: tap \"3 replies\"",
+    );
+    let original = b.say(c, rowan, "Who is bringing the stove?");
+    b.reply(c, me, &original, "I can bring mine");
+    b.reply(c, rowan, &original, "Great, I'll bring fuel");
+    b.reply(c, me, &original, "Perfect");
+
     b.label(c, "unsent", "a message I unsent");
     let i = b.push(Some(c), me, None);
     b.s.messages[i].date_retracted = b.s.messages[i].date + 20;

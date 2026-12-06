@@ -10,13 +10,13 @@ use crate::scenario::{
 /// `message_summary_info` for edited and unsent messages; NULL otherwise.
 fn summary_info(m: &Message) -> Option<Vec<u8>> {
     let unsent = m.date_retracted != 0;
-    (unsent || !m.edit_history.is_empty()).then(|| {
+    (unsent || !m.edit_history.is_empty() || !m.unsent_parts.is_empty()).then(|| {
         let history: Vec<(i64, &str)> = m
             .edit_history
             .iter()
             .map(|(at, t)| (*at, t.as_str()))
             .collect();
-        crate::plists::summary_info(&history, unsent)
+        crate::plists::summary_info(&history, unsent, &m.unsent_parts)
     })
 }
 

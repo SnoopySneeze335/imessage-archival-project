@@ -26,8 +26,9 @@ fn uid(n: u64) -> Value {
 
 /// `message_summary_info` for a one-part message. `history` is every version
 /// of part 0 in order, as (Unix seconds, text), the original first; `unsent`
-/// marks part 0 as unsent.
-pub fn summary_info(history: &[(i64, &str)], unsent: bool) -> Vec<u8> {
+/// marks part 0 as unsent. `unsent_parts` lists parts unsent while the rest
+/// stayed; the message then has parts up to the highest one listed.
+pub fn summary_info(history: &[(i64, &str)], unsent: bool, unsent_parts: &[u64]) -> Vec<u8> {
     let len = history
         .last()
         .map_or(0, |(_, t)| t.encode_utf16().count() as u64);
@@ -36,6 +37,12 @@ pub fn summary_info(history: &[(i64, &str)], unsent: bool) -> Vec<u8> {
     part.insert("lo".into(), 0u64.into());
     let mut otr = Dictionary::new();
     otr.insert("0".into(), part.into());
+    for n in 1..=unsent_parts.iter().copied().max().unwrap_or(0) {
+        let mut p = Dictionary::new();
+        p.insert("le".into(), 0u64.into());
+        p.insert("lo".into(), len.into());
+        otr.insert(n.to_string(), p.into());
+    }
 
     let mut root = Dictionary::new();
     root.insert("otr".into(), otr.into());
@@ -56,6 +63,11 @@ pub fn summary_info(history: &[(i64, &str)], unsent: bool) -> Vec<u8> {
     }
     if unsent {
         root.insert("rp".into(), Value::Array(vec![0u64.into()]));
+    } else if !unsent_parts.is_empty() {
+        root.insert(
+            "rp".into(),
+            Value::Array(unsent_parts.iter().map(|&n| n.into()).collect()),
+        );
     }
     binary(root.into())
 }

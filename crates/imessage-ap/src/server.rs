@@ -465,6 +465,25 @@ async fn conversation_items(
     }
 }
 
+async fn message_thread(
+    State(state): State<Shared>,
+    UrlPath(guid): UrlPath<String>,
+) -> Result<Json<conversations::Thread>, ApiError> {
+    let thread = tokio::task::spawn_blocking(move || {
+        if !archive::path(&state.config.dirs).is_file() {
+            return Ok(None);
+        }
+        let db = archive::open_read_only(&state.config.dirs)?;
+        let index = state.index(&db)?;
+        index.thread(&db, &guid)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!(e))??;
+    thread
+        .map(Json)
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "No such message.".into()))
+}
+
 async fn api_not_found() -> StatusCode {
     StatusCode::NOT_FOUND
 }
@@ -525,6 +544,7 @@ pub fn router(state: Shared) -> Router {
         .route("/archive", get(archive_summary))
         .route("/conversations", get(conversation_list))
         .route("/conversations/{id}/items", get(conversation_items))
+        .route("/messages/{guid}/thread", get(message_thread))
         .fallback(api_not_found)
         .layer(middleware::from_fn_with_state(
             state.clone(),

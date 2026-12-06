@@ -63,8 +63,8 @@ Screenshots of it show only invented data.
   from the demo.
 
 Kinds the view does not produce yet wait in `view::PENDING`, with the PR
-that adds them (4b: link-preview content, edit history, reply quotes,
-message parts; 4c: attachment URLs). A PR that builds one moves it into
+that adds them (4b-1: edit history, reply quotes, message parts, built in
+decision 0012; 4b-2: link-preview content; 4c: attachment URLs). A PR that builds one moves it into
 `FEATURES` and adds its demo example in the same change, so the list
 shrinks to zero by the end of Milestone 4.
 
@@ -89,7 +89,8 @@ The 4a-1 real check showed these were needed
 (`docs/reference/README.md#render-check-baseline`). Empty messages carry
 one reason (`problem:empty:*`). Attachment placeholders with no record are
 drawn as `file:no_record`, not as empty. A reply whose original is not in
-the archive is drawn with a "message not available" quote in 4b; the count
+the archive is drawn with a "message not available" quote in 4b-1
+(decision 0012); the count
 stays under problems so its GUIDs are listed.
 
 ## Consequences

@@ -46,6 +46,37 @@ pub struct Details {
     pub audio_messages: AudioMessages,
     pub reactions: Reactions,
     pub replies: Replies,
+    pub edits: Edits,
+    pub parts: Parts,
+}
+
+/// Items flagged edited (the `edited` label): `edited = with_history +
+/// without_history`.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
+pub struct Edits {
+    pub edited: usize,
+    /// With earlier versions from `message_edit` (the `edit_history` label).
+    pub with_history: usize,
+    /// Edited, but no version history was stored.
+    pub without_history: usize,
+    /// Edit-history rows on drawn items.
+    pub versions: usize,
+    /// Items with some parts unsent and the rest kept (`unsent_part`).
+    pub unsent_part_items: usize,
+}
+
+/// Messages drawn as parts, and where their reactions land.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
+pub struct Parts {
+    /// Items of more than one shown part (the `parts` label).
+    pub multi_part_items: usize,
+    /// Reactions standing on items: `reactions_drawn = in_range +
+    /// out_of_range`.
+    pub reactions_drawn: usize,
+    /// On the part they name.
+    pub reactions_in_range: usize,
+    /// Naming a part past the item's last: drawn on its last part.
+    pub reactions_out_of_range: usize,
 }
 
 /// Chat rows and how many are listed.
@@ -146,6 +177,8 @@ pub struct Replies {
     pub on_reactions: usize,
     /// `reply_to_guid` equal to the message's own GUID (thread originators).
     pub self_reference: usize,
+    /// Items drawn with the original quoted (the `reply:quote` label).
+    pub quoted: usize,
     /// Items whose original is not in the archive.
     pub target_missing: usize,
     /// Distinct originals not in the archive.
@@ -219,6 +252,36 @@ pub fn run(db: &Connection, opts: Options) -> Result<Report> {
             unfiled.push(item.guid.clone());
         }
         let has = |l: &str| item.features.contains(&l);
+        if has("edited") {
+            let e = &mut details.edits;
+            e.edited += 1;
+            if item.history.is_empty() {
+                e.without_history += 1;
+            } else {
+                e.with_history += 1;
+                e.versions += item.history.iter().map(|h| h.versions.len()).sum::<usize>();
+            }
+        }
+        if !item.unsent_parts.is_empty() {
+            details.edits.unsent_part_items += 1;
+        }
+        let pt = &mut details.parts;
+        pt.multi_part_items += usize::from(has("parts"));
+        let numbered = match &item.body {
+            Body::Message { parts, .. } => parts.len(),
+            _ => 1,
+        };
+        for r in &item.reactions {
+            pt.reactions_drawn += 1;
+            if usize::try_from(r.part).is_ok_and(|p| p < numbered) {
+                pt.reactions_in_range += 1;
+            } else {
+                pt.reactions_out_of_range += 1;
+            }
+        }
+        if has("reply:quote") {
+            details.replies.quoted += 1;
+        }
         if has("reply") {
             details.replies.on_items += 1;
             if has("problem:reply_target_missing")
@@ -515,6 +578,31 @@ pub fn sums(r: &Report) -> Vec<Sum> {
             "replies.with_reply_to = on_items + on_reactions + self_reference",
             rp.with_reply_to,
             rp.on_items + rp.on_reactions + rp.self_reference,
+        ),
+        Sum::new(
+            "reply label = reply:quote + problem:reply_target_missing",
+            feature("reply"),
+            feature("reply:quote") + feature("problem:reply_target_missing"),
+        ),
+        Sum::new(
+            "replies.on_items = quoted + target_missing",
+            rp.on_items,
+            rp.quoted + rp.target_missing,
+        ),
+        Sum::new(
+            "edited label = edits.with_history + without_history",
+            feature("edited"),
+            d.edits.with_history + d.edits.without_history,
+        ),
+        Sum::new(
+            "edit_history label = edits.with_history",
+            feature("edit_history"),
+            d.edits.with_history,
+        ),
+        Sum::new(
+            "parts.reactions_drawn = in_range + out_of_range",
+            d.parts.reactions_drawn,
+            d.parts.reactions_in_range + d.parts.reactions_out_of_range,
         ),
         Sum::new(
             "problem:empty = its four reasons",

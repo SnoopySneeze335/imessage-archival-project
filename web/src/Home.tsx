@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, fetchConversations, signOut, type ConversationList as List } from "./api";
+import { ApiError, fetchConversations, signOut, type ConversationList as List, type Located } from "./api";
 import { ConversationList } from "./ConversationList";
 import { ConversationView } from "./ConversationView";
 import { useRoute } from "./route";
@@ -13,6 +13,15 @@ export function Home({ onSignedOut }: { onSignedOut: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useRoute();
   const [theme, setTheme] = useTheme();
+  // An item to show once its conversation opens (from a thread elsewhere).
+  const [focus, setFocus] = useState<{ conversation: string; index: number } | null>(null);
+  const jump = useCallback(
+    (to: Located) => {
+      setFocus({ conversation: to.conversation, index: to.index });
+      setOpen(to.conversation);
+    },
+    [setOpen],
+  );
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -77,6 +86,8 @@ export function Home({ onSignedOut }: { onSignedOut: () => void }) {
             conversation={conversation}
             onBack={() => setOpen(null)}
             onSignedOut={onSignedOut}
+            focus={focus?.conversation === conversation.id ? focus.index : null}
+            onJump={jump}
           />
         ) : (
           <p className="muted nothing-open">

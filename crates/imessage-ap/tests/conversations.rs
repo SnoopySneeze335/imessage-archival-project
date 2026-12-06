@@ -262,6 +262,7 @@ async fn the_conversation_api_needs_a_session() {
     for uri in [
         "/api/conversations",
         "/api/conversations/unfiled/items?start=0&end=1",
+        "/api/messages/x/thread",
     ] {
         let res = router(app.state.clone())
             .oneshot(request("GET", uri, None, None))
@@ -314,4 +315,112 @@ async fn an_empty_data_directory_lists_nothing() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["present"], false);
     assert_eq!(body["conversations"].as_array().unwrap().len(), 0);
+}
+
+/// Every item of the 1:1 "All message kinds" conversation, and its id.
+async fn kinds_items(app: &App) -> (String, Vec<Value>) {
+    let (_, body) = get(app, "/api/conversations").await;
+    let list = body["conversations"].as_array().unwrap();
+    let c = conversation(list, "All message kinds");
+    let id = c["id"].as_str().unwrap().to_owned();
+    let total = c["items"].as_u64().unwrap();
+    let (_, w) = get(
+        app,
+        &format!("/api/conversations/{id}/items?start=0&end={total}"),
+    )
+    .await;
+    (id, w["items"].as_array().unwrap().clone())
+}
+
+/// The item right after the label message for `label` (decision 0010).
+fn example<'a>(items: &'a [Value], label: &str) -> &'a Value {
+    let at = items
+        .iter()
+        .position(|i| {
+            i["body"]["text"]
+                .as_str()
+                .is_some_and(|t| t.starts_with(&format!("▶ {label}:")))
+        })
+        .unwrap_or_else(|| panic!("no label message for {label}"));
+    &items[at + 1]
+}
+
+#[tokio::test]
+async fn messages_come_in_parts_with_reactions_and_quotes_on_them() {
+    let app = demo_app().await;
+    let (_, items) = kinds_items(&app).await;
+
+    let parted = example(&items, "parts");
+    let kinds: Vec<&str> = parted["body"]["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["text", "attachment", "text"]);
+    let reactions = parted["reactions"].as_array().unwrap();
+    assert_eq!(reactions.len(), 1);
+    assert_eq!(reactions[0]["part"], 1);
+
+    // The reply quotes part 1, the photo.
+    let reply = example(&items, "reply:quote");
+    assert_eq!(reply["quote"]["available"], true);
+    assert_eq!(reply["quote"]["guid"], parted["guid"]);
+    assert_eq!(reply["quote"]["media"], "web_image");
+
+    // A reply whose original is gone quotes nothing, and says so.
+    let gone = example(&items, "problem:reply_target_missing");
+    assert_eq!(gone["quote"]["available"], false);
+    assert!(gone["quote"]["text"].is_null());
+
+    let edited = example(&items, "edit_history");
+    let history = edited["history"].as_array().unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0]["part"], 0);
+    assert_eq!(history[0]["versions"].as_array().unwrap().len(), 2);
+
+    let unsent = example(&items, "unsent_part");
+    assert_eq!(unsent["unsent_parts"], serde_json::json!([1]));
+    assert_eq!(unsent["edited"], false);
+
+    let blank = example(&items, "problem:empty:blank_text");
+    assert_eq!(blank["body"]["empty"], "blank_text");
+    assert_eq!(blank["body"]["parts"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn a_thread_lists_its_original_and_replies_where_they_sit() {
+    let app = demo_app().await;
+    let (id, items) = kinds_items(&app).await;
+    let original = example(&items, "thread");
+    assert_eq!(original["thread_replies"], 3);
+    let guid = original["guid"].as_str().unwrap();
+
+    let (status, thread) = get(&app, &format!("/api/messages/{guid}/thread")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(thread["total"], 3);
+    assert_eq!(thread["original"]["guid"], guid);
+    assert_eq!(thread["original"]["conversation"], id.as_str());
+    assert_eq!(thread["original"]["index"], original["index"]);
+    let replies = thread["replies"].as_array().unwrap();
+    assert_eq!(replies.len(), 3);
+    for r in replies {
+        assert_eq!(r["reply_to"], guid);
+        let at = r["index"].as_u64().unwrap() as usize;
+        assert_eq!(
+            items[at]["guid"], r["guid"],
+            "replies sit where the window has them"
+        );
+    }
+
+    // A thread whose original is not in the archive still lists its reply.
+    let gone = example(&items, "problem:reply_target_missing");
+    let target = gone["reply_to"].as_str().unwrap();
+    let (status, thread) = get(&app, &format!("/api/messages/{target}/thread")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(thread["original"].is_null());
+    assert_eq!(thread["replies"][0]["guid"], gone["guid"]);
+
+    let (status, _) = get(&app, "/api/messages/no-such-guid/thread").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

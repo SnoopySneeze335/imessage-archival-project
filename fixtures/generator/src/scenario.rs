@@ -75,6 +75,9 @@ pub struct Message {
     /// Earlier and current versions of the text, as (Unix seconds, text),
     /// the original first; stored in `message_summary_info` (`ec`).
     pub edit_history: Vec<(i64, String)>,
+    /// Parts unsent while the rest stayed (`message_summary_info` `rp`),
+    /// with `date_retracted` left at 0.
+    pub unsent_parts: Vec<u64>,
     /// A link preview stored in `payload_data`.
     pub link_preview: Option<LinkPreview>,
     /// Chat the message belongs to; `None` for the orphan case.
