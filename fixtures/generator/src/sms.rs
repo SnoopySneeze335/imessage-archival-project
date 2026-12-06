@@ -148,7 +148,8 @@ pub fn write(conn: &Connection, s: &Scenario) -> rusqlite::Result<()> {
                 summary_info(m),
                 m.link_preview
                     .as_ref()
-                    .map(|l| crate::plists::link_preview(l.url, l.title, l.summary, l.site_name)),
+                    .map(|l| crate::plists::link_preview(l.url, l.title, l.summary, l.site_name))
+                    .or_else(|| m.payload_data.clone()),
                 m.subject,
                 m.expressive_send_style_id,
             ],

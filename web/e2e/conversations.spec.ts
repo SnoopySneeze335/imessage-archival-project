@@ -352,3 +352,81 @@ test("reactions: badge colour follows who reacted; the list is drawn above every
 
   expect(others).toEqual([]);
 });
+
+test("link previews, app balloons and effects, from stored data only", async ({ page }, info) => {
+  const others = recordOrigins(page, server.url);
+  await signIn(page, server.url);
+  await row(page, "All message kinds").click();
+  await expect(page.getByTestId("conversation")).toBeVisible();
+  const card = (text: string) => page.getByTestId("card").filter({ hasText: text }).first();
+
+  // Effects, newest first. A bubble effect replays on the bubble; a screen
+  // effect plays over the page once, then is gone.
+  await scrollUpTo(page, "quiet, the deer are out");
+  await expect(lineWith(page, "quiet, the deer are out").getByTestId("bubble")).toHaveClass(/fx-b-gentle/);
+  await scrollUpTo(page, "We made it to the top");
+  const slam = lineWith(page, "We made it to the top");
+  await expect(slam.getByTestId("effect-note")).toContainText("Sent with Slam");
+  await slam.getByRole("button", { name: "Replay" }).click();
+  await expect(slam.getByTestId("bubble")).toHaveClass(/fx-play-slam/);
+  await scrollUpTo(page, "Happy birthday!");
+  await lineWith(page, "Happy birthday!").getByRole("button", { name: "Replay" }).click();
+  await expect(page.getByTestId("screen-effect")).toBeVisible();
+  await shot(page, info, "effect-confetti");
+  await expect(page.getByTestId("screen-effect")).toBeHidden({ timeout: 6000 });
+
+  // Invisible ink stays hidden until tapped.
+  await scrollUpTo(page, "Surprise: the cabin is booked");
+  const ink = lineWith(page, "Surprise: the cabin is booked").getByTestId("bubble");
+  await expect(ink).toHaveAttribute("data-ink", "true");
+  await ink.click();
+  await expect(ink).not.toHaveAttribute("data-ink", "true");
+
+  // App balloons, from the bottom up.
+  await scrollUpTo(page, "Digital Touch message (the drawing isn't shown yet)");
+  await scrollUpTo(page, "Handwritten message (the drawing isn't shown yet)");
+  await scrollUpTo(page, "Next weekend");
+  const poll = page.getByTestId("poll");
+  await expect(poll.locator("li")).toHaveCount(3);
+  await expect(poll.locator("li").first()).toContainText("Saturday");
+  await expect(poll.locator("li").first().locator(".poll-votes")).toHaveText("2");
+  await scrollUpTo(page, "Check In");
+  await expect(page.locator('[data-testid="card"][data-kind="check_in"]')).toContainText("Expected around");
+  await scrollUpTo(page, "$12 sent");
+  await expect(card("$12 sent")).toHaveAttribute("data-kind", "apple_pay");
+  await scrollUpTo(page, "Your move");
+  await expect(card("Your move")).toContainText("Fixture Chess");
+  await expect(card("Your move")).toContainText("Move 12");
+  await shot(page, info, "cards-apps");
+
+  // Link previews: what was stored, or the URL alone. A link opens in a new
+  // tab only when tapped, and nothing is fetched for it.
+  await scrollUpTo(page, "Preview couldn't be read");
+  await scrollUpTo(page, "Preview not saved");
+  await expect(card("Preview not saved")).toContainText("maps.example.net/trailhead");
+  await scrollUpTo(page, "Ridge Loop Trailhead");
+  await expect(card("Ridge Loop Trailhead")).toHaveAttribute("data-kind", "place");
+  await scrollUpTo(page, "Switchback Song");
+  const music = card("Switchback Song");
+  await expect(music).toHaveAttribute("data-kind", "music");
+  await expect(music).toContainText("The Example Trio");
+  await scrollUpTo(page, "Ridge Loop conditions");
+  const link = card("Ridge Loop conditions");
+  await expect(link).toHaveAttribute("href", "https://trails.example.org/ridge-loop");
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(link).toContainText("Example Trails");
+  await shot(page, info, "cards-links");
+
+  expect(others).toEqual([]);
+});
+
+test("reduced motion: no Replay", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await signIn(page, server.url);
+  await row(page, "All message kinds").click();
+  await scrollUpTo(page, "We made it to the top");
+  const slam = lineWith(page, "We made it to the top");
+  await expect(slam.getByTestId("effect-note")).toContainText("Sent with Slam");
+  await expect(slam.getByRole("button", { name: "Replay" })).toBeHidden();
+});

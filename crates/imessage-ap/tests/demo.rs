@@ -223,6 +223,47 @@ fn check_render_prints_counts_and_guids_only() {
     assert_eq!((rb.sender_mismatch, rb.sender_mismatch_rows), (1, 1));
     assert_eq!(report.problems["problem:reaction_sender_mismatch"].count, 1);
 
+    // Link previews and app balloons, by what their payload gave.
+    let bl = &report.details.balloons;
+    for kind in ["link", "music", "place"] {
+        assert!(
+            bl.url.by_kind.get(kind).copied().unwrap_or(0) >= 1,
+            "url {kind}"
+        );
+    }
+    for kind in [
+        "app",
+        "apple_pay",
+        "check_in",
+        "poll",
+        "handwriting",
+        "digital_touch",
+    ] {
+        assert!(
+            bl.app.by_kind.get(kind).copied().unwrap_or(0) >= 1,
+            "app {kind}"
+        );
+    }
+    assert!(
+        bl.url.no_payload >= 1 && bl.url.unreadable == 1 && bl.app.opaque == 2,
+        "{bl:?}"
+    );
+    assert_eq!(
+        (
+            bl.polls.polls,
+            bl.polls.options,
+            bl.polls.vote_messages,
+            bl.polls.votes
+        ),
+        (1, 3, 2, 2)
+    );
+    assert_eq!(report.problems["problem:balloon_unreadable"].count, 1);
+    // Every named effect has an example.
+    let fx = &report.details.effects;
+    assert_eq!(fx.bubble.len(), 4, "{fx:?}");
+    assert_eq!(fx.screen.len(), 9, "{fx:?}");
+    assert!(!fx.bubble.contains_key("other") && !fx.screen.contains_key("other"));
+
     // Every total equals the sum of its parts, and the table says so.
     let differs: Vec<_> = report.sums.iter().filter(|s| !s.holds).collect();
     assert!(differs.is_empty(), "{differs:#?}");

@@ -413,6 +413,7 @@ mod tests {
             history: Vec::new(),
             unsent_parts: Vec::new(),
             effect: None,
+            effect_name: None,
             reactions: Vec::new(),
             features: Vec::new(),
         }

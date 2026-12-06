@@ -12,6 +12,7 @@
 //! demo fixture's "All message kinds" chats, and the UI to draw it. Labels the
 //! view does not produce yet wait in [`PENDING`].
 
+pub mod balloons;
 pub mod check;
 pub mod conversations;
 
@@ -53,9 +54,26 @@ pub const FEATURES: &[(&str, &str)] = &[
     ),
     ("balloon:url", "A link preview, drawn from stored data only"),
     (
+        "link_preview:content",
+        "A link preview with a title, summary or site read from its stored payload",
+    ),
+    (
+        "link_preview:url_only",
+        "A link preview with nothing read from its payload: its URL alone",
+    ),
+    (
         "balloon:app",
         "An iMessage app balloon (game, payment, ...)",
     ),
+    (
+        "app:content",
+        "An app balloon with a caption, title, Check In or poll read from its payload",
+    ),
+    (
+        "app:no_content",
+        "An app balloon with nothing to show but its app's name (handwriting and Digital Touch too)",
+    ),
+    ("app:poll", "A poll, with its options and the votes cast"),
     ("poll_vote", "A vote in a poll"),
     // Message flags.
     ("edited", "Edited after sending"),
@@ -207,6 +225,10 @@ pub const FEATURES: &[(&str, &str)] = &[
         "A reaction whose message is not in the archive (hidden)",
     ),
     (
+        "problem:balloon_unreadable",
+        "A link preview or app balloon whose stored payload no parser could read",
+    ),
+    (
         "problem:reaction_sender_mismatch",
         "A reaction whose \"from me\" flag disagrees with its sender (from me with a sender, or from someone with none)",
     ),
@@ -214,16 +236,10 @@ pub const FEATURES: &[(&str, &str)] = &[
 
 /// Labels not produced yet: the milestone that adds each. That PR adds its
 /// [`FEATURES`] entry and demo example and removes it from here.
-pub const PENDING: &[(&str, &str)] = &[
-    (
-        "link_preview:content",
-        "4b-2: title, summary and site parsed from payload_data",
-    ),
-    (
-        "attachment:url",
-        "4c: thumbnail, preview and original URLs for each attachment",
-    ),
-];
+pub const PENDING: &[(&str, &str)] = &[(
+    "attachment:url",
+    "4c: thumbnail, preview and original URLs for each attachment",
+)];
 
 /// Labels that exist in the demo data but cannot sit in a conversation: the
 /// coverage test looks for them anywhere.
@@ -250,6 +266,8 @@ pub enum Body {
         balloon: Option<&'static str>,
         /// The app's bundle ID, for app balloons.
         app: Option<String>,
+        /// What a link preview or app balloon shows, from its stored payload.
+        card: Option<Box<balloons::Card>>,
         audio_message: bool,
         /// The message in its original order: each part is its own bubble,
         /// and reactions and reply quotes name a part by its position here.
@@ -388,6 +406,9 @@ pub struct Item {
     pub unsent_parts: Vec<usize>,
     /// The expressive send style's bundle ID.
     pub effect: Option<String>,
+    /// That effect's name (`slam`, `invisible_ink`, `confetti`, ...), or
+    /// `other` for one this version does not name.
+    pub effect_name: Option<&'static str>,
     pub reactions: Vec<ReactionView>,
     /// Every label from [`FEATURES`] this item shows.
     pub features: Vec<&'static str>,
@@ -444,6 +465,7 @@ struct Row {
     other: Option<HandleView>,
     group_title: Option<String>,
     associated_type: Option<i64>,
+    associated_guid: Option<String>,
     reply_to: Option<String>,
     reply_to_part: Option<String>,
     balloon: Option<String>,
@@ -496,7 +518,8 @@ fn load_chunk(db: &Connection, ids: &[i64], context: bool) -> Result<Vec<Item>> 
                     m.expressive_send_style_id, m.is_audio_message, m.is_unsent, m.is_recovered_deleted,
                     m.edited_at, m.reply_to_part,
                     EXISTS (SELECT 1 FROM message_version v
-                            WHERE v.message_id = m.id AND v.attributed_body IS NOT NULL)
+                            WHERE v.message_id = m.id AND v.attributed_body IS NOT NULL),
+                    m.associated_message_guid
              FROM message m
              LEFT JOIN handle hs ON hs.id = m.sender_handle_id
              LEFT JOIN handle ho ON ho.id = m.other_handle_id
@@ -527,6 +550,7 @@ fn load_chunk(db: &Connection, ids: &[i64], context: bool) -> Result<Vec<Item>> 
                 edited: r.get::<_, Option<i64>>(21)?.is_some(),
                 reply_to_part: r.get(22)?,
                 has_body: r.get(23)?,
+                associated_guid: r.get(24)?,
             };
             rows.insert(row.id, row);
         }
@@ -545,6 +569,19 @@ fn load_chunk(db: &Connection, ids: &[i64], context: bool) -> Result<Vec<Item>> 
     let mut threads: HashMap<String, usize> = HashMap::new();
     let mut histories: HashMap<i64, Vec<PartHistory>> = HashMap::new();
     let mut unsent: HashMap<i64, Vec<usize>> = HashMap::new();
+    let balloon_ids: Vec<i64> = rows
+        .values()
+        .filter(|r| r.balloon.is_some() && r.associated_type != Some(4000))
+        .map(|r| r.id)
+        .collect();
+    let mut payloads: HashMap<i64, Vec<u8>> = if balloon_ids.is_empty() {
+        HashMap::new()
+    } else {
+        current_versions(db, &balloon_ids, "payload_data")?
+            .into_iter()
+            .collect()
+    };
+    let mut polls: HashMap<i64, PollMessages> = HashMap::new();
     if context {
         let targets: Vec<&str> = reply_targets
             .iter()
@@ -562,6 +599,14 @@ fn load_chunk(db: &Connection, ids: &[i64], context: bool) -> Result<Vec<Item>> 
         // Read for every message: iOS need not mark a partly unsent one
         // as edited.
         unsent = unsent_parts(db, ids)?;
+        for r in rows.values() {
+            let original_poll = r.associated_type != Some(4000)
+                && r.balloon.as_deref().is_some_and(balloons::is_poll)
+                && r.associated_guid.as_deref().is_none_or(|g| g == r.guid);
+            if original_poll {
+                polls.insert(r.id, poll_messages(db, r.id, &r.guid)?);
+            }
+        }
     }
 
     let mut out = Vec::with_capacity(ids.len());
@@ -579,10 +624,50 @@ fn load_chunk(db: &Connection, ids: &[i64], context: bool) -> Result<Vec<Item>> 
             thread_replies: threads.remove(&row.guid).unwrap_or(0),
             history: histories.remove(id).unwrap_or_default(),
             unsent_parts: unsent.remove(id).unwrap_or_default(),
+            payload: payloads.remove(id),
+            poll_updates: polls.get(id).map(|p| p.0.clone()).unwrap_or_default(),
+            poll_votes: polls.remove(id).map(|p| p.1).unwrap_or_default(),
         };
         out.push(build(row, atts, reacts, &existing, ctx));
     }
     Ok(out)
+}
+
+/// A poll's update payloads and vote payloads, each oldest first.
+type PollMessages = (Vec<Vec<u8>>, Vec<Vec<u8>>);
+
+/// A poll's later updates and its votes, as payloads in the order they were
+/// sent. They sit in the poll's own chat and name it in
+/// `associated_message_guid` (bare, or with a `p:N/` prefix as reactions do).
+fn poll_messages(db: &Connection, id: i64, guid: &str) -> Result<PollMessages> {
+    let mut stmt = db.prepare_cached(
+        "SELECT m.id, m.associated_message_type FROM message m
+         WHERE m.chat_id = (SELECT chat_id FROM message WHERE id = ?1)
+           AND m.id <> ?1
+           AND (m.associated_message_guid = ?2
+                OR (m.associated_message_guid LIKE 'p:%' AND substr(m.associated_message_guid,
+                    instr(m.associated_message_guid, '/') + 1) = ?2))
+         ORDER BY m.sent_at, m.id",
+    )?;
+    let found: Vec<(i64, bool)> = stmt
+        .query_map(rusqlite::params![id, guid], |r| {
+            Ok((r.get(0)?, r.get::<_, Option<i64>>(1)? == Some(4000)))
+        })?
+        .collect::<Result<_, _>>()?;
+    if found.is_empty() {
+        return Ok(Default::default());
+    }
+    let ids: Vec<i64> = found.iter().map(|(i, _)| *i).collect();
+    let mut blobs: HashMap<i64, Vec<u8>> = current_versions(db, &ids, "payload_data")?
+        .into_iter()
+        .collect();
+    let (mut updates, mut votes) = (Vec::new(), Vec::new());
+    for (i, vote) in found {
+        if let Some(b) = blobs.remove(&i) {
+            if vote { votes.push(b) } else { updates.push(b) }
+        }
+    }
+    Ok((updates, votes))
 }
 
 /// What an item takes from other messages and tables.
@@ -592,6 +677,11 @@ struct Context {
     thread_replies: usize,
     history: Vec<PartHistory>,
     unsent_parts: Vec<usize>,
+    /// The current version's `payload_data`, for balloons.
+    payload: Option<Vec<u8>>,
+    /// For a poll: later poll payloads and vote payloads, oldest first.
+    poll_updates: Vec<Vec<u8>>,
+    poll_votes: Vec<Vec<u8>>,
 }
 
 /// The part a reply names: `reply_to_part` is `part:start:length` (or just
@@ -642,6 +732,7 @@ fn quote(guid: &str, original: Option<&Item>, part: Option<&str>) -> Quote {
         subject,
         attachments,
         balloon,
+        card,
         audio_message,
         parts,
         ..
@@ -665,7 +756,11 @@ fn quote(guid: &str, original: Option<&Item>, part: Option<&str>) -> Quote {
                 } else {
                     "app"
                 });
-                q.text = text.as_deref().map(|t| truncate(t, QUOTE_CHARS));
+                q.text = card
+                    .as_ref()
+                    .and_then(|c| c.title.as_deref())
+                    .or(text.as_deref())
+                    .map(|t| truncate(t, QUOTE_CHARS));
             }
             Some(Part::Hidden) | None => {
                 q.text = text
@@ -1182,7 +1277,12 @@ fn build(
             if subject.is_some() {
                 f.push("subject");
             }
-            let bundle = row.balloon.as_deref();
+            // A poll vote is drawn as its text, not as a balloon, as
+            // imessage-database classifies it.
+            let bundle = row
+                .balloon
+                .as_deref()
+                .filter(|_| row.associated_type != Some(4000));
             let balloon = match bundle {
                 Some(URL_BALLOON) => Some("url"),
                 Some(_) => Some("app"),
@@ -1201,6 +1301,33 @@ fn build(
                     .and_then(|rest| rest.rsplit(':').next())
                     .unwrap_or(b)
                     .to_owned()
+            });
+            let card = bundle.map(|b| {
+                let (mut card, outcome) = balloons::card(
+                    b,
+                    ctx.payload.as_deref(),
+                    row.text.as_deref(),
+                    &ctx.poll_updates,
+                    &ctx.poll_votes,
+                );
+                let content = outcome == balloons::Outcome::Content;
+                f.push(match (balloon == Some("url"), content) {
+                    (true, true) => "link_preview:content",
+                    (true, false) => "link_preview:url_only",
+                    (false, true) => "app:content",
+                    (false, false) => "app:no_content",
+                });
+                if let Some(p) = &mut card.poll {
+                    f.push("app:poll");
+                    p.update = row
+                        .associated_guid
+                        .as_deref()
+                        .is_some_and(|g| g != row.guid);
+                }
+                if outcome == balloons::Outcome::Unreadable {
+                    f.push("problem:balloon_unreadable");
+                }
+                Box::new(card)
             });
             // Attachment placeholders (U+FFFC) beyond the attachment records:
             // files the backup has no record of. App balloons use one too.
@@ -1282,6 +1409,7 @@ fn build(
                 unrecorded_attachments: unrecorded,
                 balloon,
                 app,
+                card,
                 audio_message: row.audio,
                 parts,
                 empty,
@@ -1335,13 +1463,15 @@ fn build(
         }
     }
     let effect = row.effect.clone().filter(|e| !e.is_empty());
-    if let Some(e) = &effect {
-        f.push(if e.starts_with("com.apple.MobileSMS.expressivesend.") {
+    let effect_name = effect.as_deref().map(|e| {
+        let (kind, name) = balloons::effect(e);
+        f.push(if kind == "bubble" {
             "effect:bubble"
         } else {
             "effect:screen"
         });
-    }
+        name
+    });
     match row.service.as_deref() {
         Some("SMS") => f.push("service:sms"),
         Some("RCS") => f.push("service:rcs"),
@@ -1396,6 +1526,7 @@ fn build(
         },
         unsent_parts,
         effect,
+        effect_name,
         reactions,
         features: f,
     }

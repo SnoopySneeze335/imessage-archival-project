@@ -889,3 +889,341 @@ button.secondary {
   margin-left: auto;
   text-align: right;
 }
+
+/* ---- Link previews and app balloons (Balloon.tsx) ---- */
+
+.bubble.card-bubble {
+  padding: 0;
+  background: transparent;
+  max-width: min(20rem, 100%);
+}
+
+.card {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--card);
+  color: var(--fg);
+  text-decoration: none;
+  min-width: 12rem;
+}
+
+a.card:hover .card-title,
+a.card:focus-visible .card-title {
+  text-decoration: underline;
+}
+
+.card-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 0.6rem;
+  background: var(--gray-bubble);
+  color: var(--muted);
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.card-app {
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.card-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.card-subtitle {
+  font-size: 0.85rem;
+}
+
+.card-summary {
+  font-size: 0.85rem;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.card-site,
+.card-note {
+  font-size: 0.75rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.card-note {
+  font-style: italic;
+}
+
+.poll {
+  list-style: none;
+  margin: 0.3rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 12rem;
+}
+
+.poll-option {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.3rem 0.55rem;
+  border-radius: 0.5rem;
+  background: var(--gray-bubble);
+  overflow: hidden;
+  font-size: 0.85rem;
+}
+
+.poll-bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--blue);
+  opacity: 0.22;
+}
+
+.poll-text,
+.poll-votes {
+  position: relative;
+}
+
+.poll-votes {
+  font-weight: 700;
+}
+
+/* ---- Effects (Effects.tsx) ---- */
+
+.effect-note .replay {
+  font-size: inherit;
+}
+
+/* Loud and gentle keep the size Messages leaves them at. */
+.bubble.fx-b-loud {
+  font-size: 1.35em;
+  font-weight: 600;
+}
+
+.bubble.fx-b-gentle {
+  font-size: 0.85em;
+}
+
+.bubble.fx-play-slam {
+  animation: fx-slam 0.6s cubic-bezier(0.2, 0.8, 0.3, 1.2);
+}
+
+.bubble.fx-play-loud {
+  animation: fx-loud 0.8s ease-out;
+}
+
+.bubble.fx-play-gentle {
+  animation: fx-gentle 1.6s ease-out;
+}
+
+@keyframes fx-slam {
+  0% { transform: scale(2.2) rotate(-4deg); opacity: 0; }
+  55% { transform: scale(0.92); opacity: 1; }
+  100% { transform: none; }
+}
+
+@keyframes fx-loud {
+  0% { transform: scale(1.8); }
+  20%, 40%, 60% { transform: scale(1.5) translateX(-3px); }
+  30%, 50% { transform: scale(1.5) translateX(3px); }
+  100% { transform: none; }
+}
+
+@keyframes fx-gentle {
+  0% { transform: scale(0.6); opacity: 0.2; }
+  100% { transform: none; opacity: 1; }
+}
+
+/* Invisible ink: hidden until tapped. */
+.bubble.ink {
+  cursor: pointer;
+  position: relative;
+  overflow: hidden;
+}
+
+.bubble.ink > * {
+  filter: blur(7px);
+  opacity: 0.35;
+  user-select: none;
+}
+
+.bubble.ink::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(circle, rgb(255 255 255 / 0.55) 1px, transparent 1.5px),
+    radial-gradient(circle, rgb(0 0 0 / 0.25) 1px, transparent 1.5px);
+  background-size: 7px 7px, 11px 11px;
+  background-position: 0 0, 3px 4px;
+  animation: fx-ink 2.5s linear infinite;
+}
+
+@keyframes fx-ink {
+  to { background-position: 7px 7px, -8px 15px; }
+}
+
+/* Screen effects: one layer over the page, gone after one play. */
+.fx-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.fx-p {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  animation-delay: var(--d);
+  animation-fill-mode: both;
+}
+
+.fx-confetti .fx-p {
+  top: -5%;
+  width: 0.5rem;
+  height: 0.8rem;
+  background: hsl(var(--h) 85% 58%);
+  animation: fx-fall 2.6s ease-in var(--d) both;
+}
+
+.fx-balloons .fx-p {
+  top: 105%;
+  font-size: 2.4rem;
+  animation: fx-rise 3s ease-out var(--d) both;
+}
+
+.fx-fireworks .fx-p,
+.fx-sparkles .fx-p {
+  font-size: 1.8rem;
+  color: hsl(var(--h) 90% 60%);
+  animation: fx-burst 1.6s ease-out var(--d) both;
+}
+
+.fx-sparkles .fx-p {
+  font-size: 1.1rem;
+  color: #ffd60a;
+}
+
+.fx-shooting_star .fx-p {
+  left: -10%;
+  font-size: 1.6rem;
+  color: #ffd60a;
+  animation: fx-streak 1.4s ease-in var(--d) both;
+}
+
+.fx-heart .fx-p {
+  left: 50%;
+  top: 50%;
+  font-size: 9rem;
+  color: #ff375f;
+  animation: fx-heart 2.4s ease-in-out both;
+}
+
+.fx-echo .fx-p {
+  font-weight: 700;
+  color: var(--blue);
+  white-space: nowrap;
+  max-width: 60vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: fx-burst 2.4s ease-out var(--d) both;
+}
+
+.fx-lasers {
+  background: rgb(0 0 0 / 0.55);
+  animation: fx-fade 3s ease both;
+}
+
+.fx-lasers .fx-p {
+  left: 50%;
+  top: 50%;
+  width: 140vmax;
+  height: 3px;
+  background: hsl(var(--h) 100% 60%);
+  box-shadow: 0 0 12px hsl(var(--h) 100% 60%);
+  transform-origin: 0 50%;
+  animation: fx-sweep 2.8s ease-in-out var(--d) both;
+}
+
+.fx-spotlight {
+  background: radial-gradient(circle at 50% 55%, transparent 0 7rem, rgb(0 0 0 / 0.75) 9rem);
+  animation: fx-fade 3s ease both;
+}
+
+@keyframes fx-fall {
+  from { transform: translateY(0) rotate(0); }
+  to { transform: translateY(115vh) rotate(540deg); }
+}
+
+@keyframes fx-rise {
+  from { transform: translateY(0); }
+  to { transform: translateY(-125vh); }
+}
+
+@keyframes fx-burst {
+  0% { transform: scale(0.2); opacity: 0; }
+  30% { opacity: 1; }
+  100% { transform: scale(1.6); opacity: 0; }
+}
+
+@keyframes fx-streak {
+  from { transform: translate(0, 0); opacity: 1; }
+  to { transform: translate(120vw, 40vh); opacity: 0; }
+}
+
+@keyframes fx-heart {
+  0% { transform: translate(-50%, -50%) scale(0.2); opacity: 0; }
+  30%, 70% { transform: translate(-50%, -50%) scale(1); opacity: 0.9; }
+  50% { transform: translate(-50%, -50%) scale(1.1); }
+  100% { transform: translate(-50%, -50%) scale(1.3); opacity: 0; }
+}
+
+@keyframes fx-sweep {
+  from { transform: rotate(calc(var(--h) * 1deg)); }
+  to { transform: rotate(calc(var(--h) * 1deg + 180deg)); }
+}
+
+@keyframes fx-fade {
+  0%, 100% { opacity: 0; }
+  15%, 85% { opacity: 1; }
+}
+
+/* Reduce motion: no replays, no animation; invisible ink still hides. */
+@media (prefers-reduced-motion: reduce) {
+  .effect-note .replay-wrap,
+  .fx-screen {
+    display: none;
+  }
+
+  .bubble[class*="fx-play-"],
+  .bubble.ink::after {
+    animation: none;
+  }
+}

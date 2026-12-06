@@ -1,13 +1,15 @@
 // One timeline item. A message is drawn as its parts, each its own bubble
 // in iOS's order, with reactions on the part they name, the quoted original
 // above a reply, and "Edited", "N replies" and other notes below.
-// Attachments are labelled chips until 4c draws them; link previews and app
-// balloons get their cards in 4b-2.
+// Attachments are labelled chips until 4c draws them. Link previews and app
+// balloons are cards (Balloon.tsx); effects are in Effects.tsx.
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Attachment, Body, EmptyReason, Part, Placed, Quote, Reaction } from "./api";
 import { eventText, exactTime, formatAddress, mediaName, senderName } from "./format";
 import { Paperclip, Person } from "./icons";
+import { BalloonCard } from "./Balloon";
+import { EffectNote, isBubbleEffect } from "./Effects";
 
 const FILE_NOTES: Partial<Record<Attachment["state"], string>> = {
   missing: "not in the backup",
@@ -269,6 +271,14 @@ function partContent(b: MessageBody, part: Part, first: boolean) {
         </>
       );
     case "balloon":
+      if (b.card) {
+        return (
+          <>
+            {subject}
+            <BalloonCard card={b.card} text={b.text} />
+          </>
+        );
+      }
       return (
         <>
           {subject}
@@ -320,6 +330,9 @@ interface Props {
 
 export function Bubble({ item, group, revealed, onReveal, onThread, plain = false }: Props) {
   const [showHistory, setShowHistory] = useState(false);
+  // Replays of a bubble effect, and whether invisible ink was tapped open.
+  const [replay, setReplay] = useState(0);
+  const [inkShown, setInkShown] = useState(false);
   const b = item.body;
   if (b.kind === "event") {
     return (
@@ -340,14 +353,19 @@ export function Bubble({ item, group, revealed, onReveal, onThread, plain = fals
   const time = exactTime(item.sent_at);
   const color = bubbleColor(item);
   // Each drawn part: its number and content. Hidden parts keep their number.
-  const bubbles: { n: number; content: ReactNode; emoji: boolean }[] = [];
+  const bubbles: { n: number; content: ReactNode; emoji: boolean; card?: boolean }[] = [];
   if (b.kind === "unknown") {
     bubbles.push({ n: 0, content: <span className="unsupported">Unsupported message</span>, emoji: false });
   } else {
     const emoji = item.features.includes("emoji_only");
     b.parts.forEach((p, n) => {
       if (p.kind === "hidden") return;
-      bubbles.push({ n, content: partContent(b, p, bubbles.length === 0), emoji: emoji && p.kind === "text" });
+      bubbles.push({
+        n,
+        content: partContent(b, p, bubbles.length === 0),
+        emoji: emoji && p.kind === "text",
+        card: p.kind === "balloon" && b.card !== null,
+      });
     });
     if (bubbles.length === 0) {
       bubbles.push({
@@ -413,6 +431,19 @@ export function Bubble({ item, group, revealed, onReveal, onThread, plain = fals
       </span>,
     );
   }
+  const fx = item.effect_name;
+  if (item.effect) {
+    notes.push(
+      <EffectNote
+        key="effect"
+        name={fx ?? "other"}
+        text={b.kind === "message" ? b.text : null}
+        onReplayBubble={() => setReplay((r) => r + 1)}
+      />,
+    );
+  }
+  const bubbleFx = isBubbleEffect(fx) ? ` fx-b-${fx}${replay > 0 ? ` fx-play-${fx}` : ""}` : "";
+  const ink = fx === "invisible_ink" && !inkShown;
   if (item.thread_replies > 0 && onThread) {
     notes.push(
       <button
@@ -447,11 +478,21 @@ export function Bubble({ item, group, revealed, onReveal, onThread, plain = fals
             <div key={x.n} className={`part${reactions ? " reacted" : ""}`}>
               {reactions && <Reactions reactions={reactions} side={side} />}
               <div
-                className={`bubble ${x.emoji ? "emoji" : color}${tail ? " tail" : ""}`}
+                key={replay}
+                className={`bubble ${x.emoji ? "emoji" : x.card ? "card-bubble" : color}${tail && !x.card ? " tail" : ""}${bubbleFx}${ink ? " ink" : ""}`}
                 title={time}
-                onClick={onReveal}
+                onClick={(e) => {
+                  if (ink) {
+                    e.stopPropagation();
+                    setInkShown(true);
+                    return;
+                  }
+                  onReveal();
+                }}
                 data-testid="bubble"
                 data-part={x.n}
+                data-ink={ink || undefined}
+                aria-label={ink ? "Invisible ink: tap to reveal" : undefined}
               >
                 {x.content}
               </div>

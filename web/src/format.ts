@@ -68,6 +68,19 @@ export function separatorTime(ms: number | null, now = Date.now()): string {
   return `${separatorFmt.format(ms)} at ${time}`;
 }
 
+const cardTimeFmt = new Intl.DateTimeFormat("en-US", {
+  timeZone: TIME_ZONE,
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+/** A date and time without seconds, for cards ("Apr 20, 7:28 PM"). */
+export function cardTime(ms: number): string {
+  return cardTimeFmt.format(ms);
+}
+
 export function exactTime(ms: number | null): string {
   return ms == null ? "Date unknown" : exactFmt.format(ms);
 }
@@ -143,6 +156,7 @@ export function preview(item: Item): string {
   const b = item.body;
   switch (b.kind) {
     case "message": {
+      if (b.balloon === "app" && b.card) return b.card.title ?? b.card.app_name ?? "App message";
       if (b.text) return b.text;
       if (b.subject) return b.subject;
       const first = b.attachments[0];

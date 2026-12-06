@@ -80,6 +80,8 @@ pub struct Message {
     pub unsent_parts: Vec<u64>,
     /// A link preview stored in `payload_data`.
     pub link_preview: Option<LinkPreview>,
+    /// Any other `payload_data` (app balloons, polls, votes, music, places).
+    pub payload_data: Option<Vec<u8>>,
     /// Chat the message belongs to; `None` for the orphan case.
     pub chat: Option<i64>,
     /// Deleted on the phone but still recoverable (iOS 16+).

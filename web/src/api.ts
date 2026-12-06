@@ -120,6 +120,21 @@ export type Part =
   | { kind: "no_record" }
   | { kind: "balloon" };
 
+/** A link preview or app balloon, read from its stored payload. */
+export interface Card {
+  kind: string;
+  app_name: string | null;
+  title: string | null;
+  subtitle: string | null;
+  summary: string | null;
+  site: string | null;
+  /** http(s) only; opened by the reader, never fetched. */
+  url: string | null;
+  check_in: { state: "expected" | "was_expected" | "checked_in"; at: number } | null;
+  poll: { options: { text: string; votes: number }[]; update: boolean; vote_messages: number } | null;
+  read: "content" | "no_payload" | "unreadable" | "empty" | "opaque";
+}
+
 export type EmptyReason = "no_body" | "body_undecoded" | "blank_text" | "only_hidden_attachments";
 
 export interface Quote {
@@ -148,6 +163,7 @@ export type Body =
       unrecorded_attachments: number;
       balloon: "url" | "app" | null;
       app: string | null;
+      card: Card | null;
       audio_message: boolean;
       parts: Part[];
       empty: EmptyReason | null;
@@ -173,6 +189,7 @@ export interface Item {
   history: PartHistory[];
   unsent_parts: number[];
   effect: string | null;
+  effect_name: string | null;
   reactions: Reaction[];
   features: string[];
 }
