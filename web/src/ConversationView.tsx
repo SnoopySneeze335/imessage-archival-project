@@ -3,8 +3,9 @@
 // opens at its newest message and scrolls to any point (decision 0011).
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ApiError, fetchItems, type Conversation, type Placed } from "./api";
+import { ApiError, fetchItems, type Conversation, type Located, type Placed } from "./api";
 import { Bubble } from "./Bubble";
+import { ThreadPanel } from "./ThreadPanel";
 import { conversationTitle, formatAddress, separatorTime } from "./format";
 import { ArrowDown, ChevronLeft } from "./icons";
 
@@ -23,8 +24,10 @@ function estimate(item: Placed | undefined, group: boolean): number {
   if (b.kind === "message") {
     const text = (b.text ?? "").length + (b.subject ?? "").length;
     h += Math.max(0, Math.ceil(text / 34) - 1) * 21;
-    h += b.attachments.length * 30;
+    h += Math.max(0, b.parts.length - 1) * 38;
   }
+  if (item.quote) h += 40;
+  if (item.edited || item.recovered || item.thread_replies > 0 || item.unsent_parts.length > 0) h += 18;
   return h;
 }
 
@@ -32,9 +35,13 @@ interface Props {
   conversation: Conversation;
   onBack: () => void;
   onSignedOut: () => void;
+  /** An item to scroll to and highlight when the view opens or it changes. */
+  focus?: number | null;
+  /** Opens an item in another conversation. */
+  onJump: (to: Located) => void;
 }
 
-export function ConversationView({ conversation, onBack, onSignedOut }: Props) {
+export function ConversationView({ conversation, onBack, onSignedOut, focus = null, onJump }: Props) {
   const { id, group } = conversation;
   const total = conversation.items;
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -46,6 +53,8 @@ export function ConversationView({ conversation, onBack, onSignedOut }: Props) {
   const [atBottom, setAtBottom] = useState(true);
   const stick = useRef(true);
   const [revealed, setRevealed] = useState<number | null>(null);
+  const [thread, setThread] = useState<string | null>(null);
+  const [highlight, setHighlight] = useState<number | null>(null);
   const abort = useRef(new AbortController());
 
   useEffect(() => {
@@ -128,6 +137,28 @@ export function ConversationView({ conversation, onBack, onSignedOut }: Props) {
     if (bottom !== atBottom) setAtBottom(bottom);
   };
 
+  const goTo = useCallback(
+    (index: number) => {
+      stick.current = false;
+      setAtBottom(false);
+      setHighlight(index);
+      virtualizer.scrollToIndex(index, { align: "center" });
+      // Rows above may be measured after the jump: settle once they are.
+      window.setTimeout(() => virtualizer.scrollToIndex(index, { align: "center" }), 300);
+    },
+    [virtualizer],
+  );
+
+  useEffect(() => {
+    if (focus != null && focus < total) goTo(focus);
+  }, [focus, total, goTo]);
+
+  const jump = (to: Located) => {
+    setThread(null);
+    if (to.conversation === id) goTo(to.index);
+    else onJump(to);
+  };
+
   const toLatest = () => {
     stick.current = true;
     setAtBottom(true);
@@ -175,7 +206,7 @@ export function ConversationView({ conversation, onBack, onSignedOut }: Props) {
                 key={v.key}
                 data-index={v.index}
                 ref={virtualizer.measureElement}
-                className="row"
+                className={`row${highlight === v.index ? " focused" : ""}`}
                 style={{ transform: `translateY(${v.start}px)` }}
               >
                 {item ? (
@@ -190,6 +221,7 @@ export function ConversationView({ conversation, onBack, onSignedOut }: Props) {
                       group={group}
                       revealed={revealed === item.index}
                       onReveal={() => setRevealed((r) => (r === item.index ? null : item.index))}
+                      onThread={setThread}
                     />
                   </>
                 ) : (
@@ -200,6 +232,15 @@ export function ConversationView({ conversation, onBack, onSignedOut }: Props) {
           })}
         </div>
       </div>
+      {thread && (
+        <ThreadPanel
+          guid={thread}
+          group={group}
+          onClose={() => setThread(null)}
+          onJump={jump}
+          onSignedOut={onSignedOut}
+        />
+      )}
       {!atBottom && (
         <button type="button" className="to-latest" onClick={toLatest} aria-label="Jump to the newest message">
           <ArrowDown />

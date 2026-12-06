@@ -254,3 +254,45 @@ The JSON shape changed: `audio_messages` gains `drawn`, `not_messages`,
 `on_reactions` and `voice_on_other_messages`; `reactions` has top-level
 `adds`, `removals` and `unknown_kind`, the old flattened tally moved under
 `on_targets`, and `target_missing` is now a tally, not a count.
+
+### 4a-2 (2026-12-06)
+
+Run with the 4a-2 image (PR #12). Totals are unchanged: 371,159 messages =
+355,107 items + 16,052 reactions, 883 conversations, 0 render errors. Both
+counting gaps from the 4a-1 re-check are closed:
+
+- **Voice messages.** `audio_messages.total` 115 = 113 `drawn` + 2 `unsent` +
+  0 `not_messages` + 0 `on_reactions`. `drawn` 113 = 109 `voice` + 4
+  `other_media` (all `audio`) + 0 `hidden_only` + 0 `no_record` + 0
+  `no_attachment`. The second gap was `voice_on_other_messages`, 1: a voice
+  file on a message not flagged as a voice message, so `media:voice` 110 =
+  109 + 1.
+- **Reaction rows.** 16,052 = 15,989 adds + 63 removals + 0 unknown kinds.
+  On targets in the archive: 15,921 adds + 62 removals, all 62 without an
+  earlier add, 0 replaced, 15,921 standing. On missing targets: 68 adds + 1
+  removal = the 69 rows of `problem:reaction_target_missing`.
+
+No tapback was ever replaced (`replaced` 0) and no removal matched an add.
+That suggests iOS keeps only the newest reaction row per person and deletes
+a reaction's add when it is taken back, leaving the 63 removal rows without
+one. Either way, nothing is drawn for them.
+
+### 4b-1: what the next run should show
+
+4b-1 ([decision 0012](../decisions/0012-parts-quotes-threads.md)) changes
+how items are drawn, not which messages are items. Every 4a-2 count stays
+the same: 371,159 = 355,107 + 16,052, 0 render errors, 306
+`problem:reply_target_missing`, 37 `problem:empty` (all `blank_text`), 19
+`file:no_record`, 7 `recovered`, 999 events. New counts:
+
+- `reply:quote` = 69,091 replies on items − 306 = **68,785**, matching
+  `details.replies.quoted`.
+- `details.parts.reactions_drawn` should be **15,921**, the standing
+  reactions on targets in the archive, split into `reactions_in_range` and
+  `reactions_out_of_range`. A large `out_of_range` means the part numbering
+  differs from iOS's.
+- `details.edits`: `edited` = `with_history` + `without_history`, and
+  `versions`, the history rows on drawn items. The baseline's 3,029 counts
+  `message_edit` rows, so `versions` should be at most 3,029.
+- `unsent_part`, `parts` and `thread` are counted for the first time.
+

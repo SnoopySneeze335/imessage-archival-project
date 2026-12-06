@@ -112,6 +112,33 @@ export interface Reaction {
   part: number;
 }
 
+/** One part of a message, in iOS's order; reactions and quotes name parts by position. */
+export type Part =
+  | { kind: "text"; text: string }
+  | { kind: "attachment"; index: number }
+  | { kind: "hidden" }
+  | { kind: "no_record" }
+  | { kind: "balloon" };
+
+export type EmptyReason = "no_body" | "body_undecoded" | "blank_text" | "only_hidden_attachments";
+
+export interface Quote {
+  guid: string;
+  /** false: the original is in no imported backup. */
+  available: boolean;
+  from_me: boolean;
+  sender: Handle | null;
+  text: string | null;
+  media: string | null;
+  body: "message" | "unsent" | "event" | "unknown";
+}
+
+export interface PartHistory {
+  part: number;
+  /** Oldest first; the last is current. */
+  versions: { at: number; text: string }[];
+}
+
 export type Body =
   | {
       kind: "message";
@@ -122,6 +149,8 @@ export type Body =
       balloon: "url" | "app" | null;
       app: string | null;
       audio_message: boolean;
+      parts: Part[];
+      empty: EmptyReason | null;
     }
   | { kind: "unsent"; audio_message: boolean }
   | { kind: "event"; event: string; other: Handle | null; title: string | null }
@@ -139,6 +168,10 @@ export interface Item {
   edited: boolean;
   recovered: boolean;
   reply_to: string | null;
+  quote: Quote | null;
+  thread_replies: number;
+  history: PartHistory[];
+  unsent_parts: number[];
   effect: string | null;
   reactions: Reaction[];
   features: string[];
@@ -183,4 +216,20 @@ export function fetchConversations(signal?: AbortSignal): Promise<ConversationLi
 export function fetchItems(id: string, start: number, end: number, signal?: AbortSignal): Promise<ItemWindow> {
   const q = new URLSearchParams({ start: String(start), end: String(end) });
   return request<ItemWindow>(`/api/conversations/${encodeURIComponent(id)}/items?${q.toString()}`, { signal });
+}
+
+/** An item with the conversation and position it sits at. */
+export interface Located extends Item {
+  conversation: string;
+  index: number;
+}
+
+export interface Thread {
+  original: Located | null;
+  replies: Located[];
+  total: number;
+}
+
+export function fetchThread(guid: string, signal?: AbortSignal): Promise<Thread> {
+  return request<Thread>(`/api/messages/${encodeURIComponent(guid)}/thread`, { signal });
 }

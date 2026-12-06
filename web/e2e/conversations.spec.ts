@@ -194,3 +194,75 @@ test("phone: the list slides into a conversation and Back returns", async ({ pag
   await page.getByRole("button", { name: "Back to conversations" }).click();
   await expect(list).toBeInViewport();
 });
+
+/** The transcript line holding a bubble with exactly `text`. */
+function lineWith(page: Page, text: string) {
+  return page
+    .getByTestId("transcript")
+    .getByTestId("bubble-line")
+    .filter({ has: page.getByTestId("bubble").getByText(text, { exact: true }) });
+}
+
+/** Scrolls the transcript up from the newest message until `text` is drawn. */
+async function scrollUpTo(page: Page, text: string) {
+  const transcript = page.getByTestId("transcript");
+  const target = transcript.getByText(text, { exact: true }).first();
+  for (let i = 0; i < 80 && (await target.count()) === 0; i++) {
+    await transcript.evaluate((el) => el.scrollBy(0, -500));
+    await page.waitForTimeout(60);
+  }
+  await target.scrollIntoViewIfNeeded();
+  return target;
+}
+
+test("message kinds: parts, reactions, quotes, threads, edits and placeholders", async ({ page }, info) => {
+  const others = recordOrigins(page, server.url);
+  await signIn(page, server.url);
+  await row(page, "All message kinds").click();
+  const view = page.getByTestId("conversation");
+  await expect(view.getByText("That is every kind.")).toBeInViewport();
+
+  // Placeholders: a blank message, a file with no record, a reply whose
+  // original is gone, a recovered message.
+  await expect(await scrollUpTo(page, "Blank message")).toBeVisible();
+  await expect(await scrollUpTo(page, "Attachment not in the backup")).toBeVisible();
+  await scrollUpTo(page, "Replying to a message that is not in the archive");
+  await expect(lineWith(page, "Replying to a message that is not in the archive").getByTestId("quote")).toHaveText(
+    "Message not available",
+  );
+  await scrollUpTo(page, "This one was deleted, then recovered");
+  await expect(lineWith(page, "This one was deleted, then recovered").getByTestId("recovered")).toBeVisible();
+  await shot(page, info, "kinds-placeholders");
+
+  // "3 replies" opens the thread; Show in conversation highlights the reply.
+  await scrollUpTo(page, "Who is bringing the stove?");
+  await lineWith(page, "Who is bringing the stove?").getByTestId("thread-link").click();
+  const thread = page.getByTestId("thread");
+  await expect(thread.getByRole("heading", { name: "3 replies" })).toBeVisible();
+  await expect(thread.getByText("I can bring mine")).toBeVisible();
+  await shot(page, info, "kinds-thread");
+  await thread.getByRole("button", { name: /Show in conversation/ }).last().click();
+  await expect(thread).toBeHidden();
+  await expect(view.locator(".row.focused").getByText("Perfect", { exact: true })).toBeInViewport();
+
+  // A message in three parts, with a heart on the photo (part 1), and a
+  // reply below quoting the photo.
+  await scrollUpTo(page, "Trailhead map");
+  const line = lineWith(page, "Trailhead map");
+  await expect(line.getByTestId("bubble")).toHaveCount(3);
+  const photo = line.locator(".part").nth(1);
+  await photo.getByTestId("reactions").click();
+  await expect(photo.getByTestId("reaction-list")).toContainText("You");
+  const reply = lineWith(page, "Saved the map, thanks");
+  await expect(reply.getByTestId("quote")).toContainText("Photo");
+  await shot(page, info, "kinds-parts");
+
+  // A part unsent; an edit whose original is one tap away.
+  await expect(await scrollUpTo(page, "You unsent part of this message")).toBeVisible();
+  await scrollUpTo(page, "Bring two headlamps");
+  const edited = lineWith(page, "Bring two headlamps");
+  await edited.getByRole("button", { name: "Edited" }).click();
+  await expect(edited.getByTestId("edit-history")).toContainText("Bring a headlamp");
+
+  expect(others).toEqual([]);
+});

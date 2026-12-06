@@ -1,8 +1,11 @@
-// One timeline item. Milestone 4a-2 draws text bubbles, runs and events;
-// attachments, reactions, replies and edits get their full drawing in 4b
-// and 4c. Until then they show as labelled chips, so every item draws.
-import type { Attachment, Placed } from "./api";
-import { eventText, exactTime, formatAddress, mediaName } from "./format";
+// One timeline item. A message is drawn as its parts, each its own bubble
+// in iOS's order, with reactions on the part they name, the quoted original
+// above a reply, and "Edited", "N replies" and other notes below.
+// Attachments are labelled chips until 4c draws them; link previews and app
+// balloons get their cards in 4b-2.
+import { type ReactNode, useState } from "react";
+import type { Attachment, Body, EmptyReason, Part, Placed, Quote, Reaction } from "./api";
+import { eventText, exactTime, formatAddress, mediaName, senderName } from "./format";
 import { Paperclip, Person } from "./icons";
 
 const FILE_NOTES: Partial<Record<Attachment["state"], string>> = {
@@ -10,6 +13,44 @@ const FILE_NOTES: Partial<Record<Attachment["state"], string>> = {
   no_path: "not in the backup",
   not_copied: "not copied yet",
 };
+
+/** What a message with nothing to show says, by reason. */
+export const EMPTY_NOTES: Record<EmptyReason, string> = {
+  blank_text: "Blank message",
+  no_body: "No content in the backup",
+  body_undecoded: "This message couldn't be read",
+  only_hidden_attachments: "Hidden attachment",
+};
+
+const TAPBACKS: Record<string, string> = {
+  loved: "♥",
+  liked: "👍",
+  disliked: "👎",
+  laughed: "HA",
+  emphasized: "‼",
+  questioned: "?",
+  sticker: "🏷",
+};
+
+const TAPBACK_NAMES: Record<string, string> = {
+  loved: "Loved",
+  liked: "Liked",
+  disliked: "Disliked",
+  laughed: "Laughed at",
+  emphasized: "Emphasized",
+  questioned: "Questioned",
+  emoji: "Reacted",
+  sticker: "Placed a sticker",
+};
+
+function glyph(r: Reaction): string {
+  return r.kind === "emoji" ? (r.emoji ?? "🙂") : (TAPBACKS[r.kind] ?? "•");
+}
+
+function who(r: Reaction): string {
+  if (r.from_me) return "You";
+  return r.sender ? formatAddress(r.sender.address) : "Someone";
+}
 
 function Chip({ label, note }: { label: string; note?: string | undefined }) {
   return (
@@ -21,9 +62,151 @@ function Chip({ label, note }: { label: string; note?: string | undefined }) {
   );
 }
 
+/** Tapback badges on a bubble's corner; tapping lists who reacted. */
+function Reactions({ reactions }: { reactions: Reaction[] }) {
+  const [open, setOpen] = useState(false);
+  const shown: string[] = [];
+  for (const r of reactions) {
+    const g = glyph(r);
+    if (!shown.includes(g)) shown.push(g);
+  }
+  return (
+    <span className="reactions-wrap">
+      <button
+        type="button"
+        className="reactions"
+        data-testid="reactions"
+        aria-expanded={open}
+        aria-label={`${reactions.length} reaction${reactions.length === 1 ? "" : "s"}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((o) => !o);
+        }}
+      >
+        {shown.slice(0, 3).map((g) => (
+          <span key={g} className="tapback">
+            {g}
+          </span>
+        ))}
+        {reactions.length > 1 && <span className="count">{reactions.length}</span>}
+      </button>
+      {open && (
+        <ul className="reaction-list" data-testid="reaction-list">
+          {reactions.map((r, i) => (
+            <li key={i}>
+              <span className="tapback">{glyph(r)}</span> {who(r)}
+              <span className="muted"> · {TAPBACK_NAMES[r.kind] ?? r.kind}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </span>
+  );
+}
+
+function quoteLine(q: Quote): string {
+  if (!q.available) return "Message not available";
+  if (q.body === "unsent") return "Unsent message";
+  if (q.body === "event" || q.body === "unknown") return "Message";
+  if (q.text) return q.text;
+  if (q.media === "link") return "Link";
+  if (q.media === "app") return "App message";
+  if (q.media) return mediaName(q.media);
+  return "Message";
+}
+
+function QuoteBox({ quote, onOpen }: { quote: Quote; onOpen: () => void }) {
+  const from = quote.available ? (quote.from_me ? "You" : quote.sender ? formatAddress(quote.sender.address) : null) : null;
+  return (
+    <button
+      type="button"
+      className={`quote${quote.available ? "" : " unavailable"}`}
+      data-testid="quote"
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen();
+      }}
+    >
+      {from && <span className="quote-from">{from}</span>}
+      <span className="quote-text">{quoteLine(quote)}</span>
+    </button>
+  );
+}
+
+type MessageBody = Extract<Body, { kind: "message" }>;
+
+/** The content of one part's bubble. */
+function partContent(b: MessageBody, part: Part, first: boolean) {
+  const subject = first && b.subject ? <strong className="subject">{b.subject}</strong> : null;
+  switch (part.kind) {
+    case "text":
+      return (
+        <>
+          {subject}
+          <span className="text">{part.text}</span>
+        </>
+      );
+    case "attachment": {
+      const a = b.attachments[part.index];
+      if (!a) return <span className="unsupported">Attachment</span>;
+      const label =
+        a.media === "other" && a.name ? a.name : b.audio_message && a.media === "voice" ? "Voice message" : mediaName(a.media);
+      return (
+        <>
+          {subject}
+          <span className="chips">
+            <Chip label={label} note={FILE_NOTES[a.state]} />
+          </span>
+        </>
+      );
+    }
+    case "no_record":
+      return (
+        <>
+          {subject}
+          <span className="no-record" data-testid="no-record">
+            <Paperclip />
+            {b.audio_message ? "Voice message not in the backup" : "Attachment not in the backup"}
+          </span>
+        </>
+      );
+    case "balloon":
+      return (
+        <>
+          {subject}
+          {b.text && <span className="text">{b.text}</span>}
+          <span className="chips">
+            <Chip label={b.balloon === "url" ? "Link preview" : "App message"} />
+          </span>
+        </>
+      );
+    case "hidden":
+      return null;
+  }
+}
+
 function bubbleColor(item: Placed): string {
   if (!item.from_me) return "them";
   return item.service === "SMS" || item.service === "RCS" ? "me sms" : "me";
+}
+
+function EditHistory({ item }: { item: Placed }) {
+  const multi = item.history.length > 1;
+  return (
+    <ol className="history" data-testid="edit-history">
+      {item.history.map((h) =>
+        h.versions.map((v, i) => (
+          <li key={`${h.part}-${i}`}>
+            <span className="history-text">{v.text}</span>
+            <span className="muted small">
+              {multi ? `Part ${h.part + 1} · ` : ""}
+              {i === 0 ? "Original" : i === h.versions.length - 1 ? "Current" : "Edit"} · {exactTime(v.at)}
+            </span>
+          </li>
+        )),
+      )}
+    </ol>
+  );
 }
 
 interface Props {
@@ -31,9 +214,14 @@ interface Props {
   group: boolean;
   revealed: boolean;
   onReveal: () => void;
+  /** Opens the thread whose original has this GUID. */
+  onThread?: ((guid: string) => void) | undefined;
+  /** Drawn in a thread panel: no avatar column. */
+  plain?: boolean;
 }
 
-export function Bubble({ item, group, revealed, onReveal }: Props) {
+export function Bubble({ item, group, revealed, onReveal, onThread, plain = false }: Props) {
+  const [showHistory, setShowHistory] = useState(false);
   const b = item.body;
   if (b.kind === "event") {
     return (
@@ -43,68 +231,137 @@ export function Bubble({ item, group, revealed, onReveal }: Props) {
     );
   }
   if (b.kind === "unsent") {
+    const what = b.audio_message ? "a voice message" : "a message";
     return (
       <p className="event unsent" data-testid="unsent">
-        {item.from_me ? "You unsent a message" : `${senderLabel(item)} unsent a message`}
+        {item.from_me ? `You unsent ${what}` : `${senderLabel(item)} unsent ${what}`}
       </p>
     );
   }
 
-  const emoji = item.features.includes("emoji_only");
   const time = exactTime(item.sent_at);
-  let content;
+  const color = bubbleColor(item);
+  // Each drawn part: its number and content. Hidden parts keep their number.
+  const bubbles: { n: number; content: ReactNode; emoji: boolean }[] = [];
   if (b.kind === "unknown") {
-    content = <span className="unsupported">Unsupported message</span>;
+    bubbles.push({ n: 0, content: <span className="unsupported">Unsupported message</span>, emoji: false });
   } else {
-    const chips = [
-      ...b.attachments.map((a) => (
-        <Chip
-          key={a.guid}
-          label={
-            a.media === "other" && a.name
-              ? a.name
-              : b.audio_message && a.media === "voice"
-                ? "Voice message"
-                : mediaName(a.media)
-          }
-          note={FILE_NOTES[a.state]}
-        />
-      )),
-      ...Array.from({ length: b.unrecorded_attachments }, (_, i) => (
-        <Chip key={`u${i}`} label={b.audio_message ? "Voice message" : "Attachment"} note="not in the backup" />
-      )),
-    ];
-    if (b.balloon === "url") chips.push(<Chip key="link" label="Link preview" />);
-    if (b.balloon === "app") chips.push(<Chip key="app" label="App message" />);
-    content = (
-      <>
-        {b.subject && <strong className="subject">{b.subject}</strong>}
-        {b.text && <span className="text">{b.text}</span>}
-        {chips.length > 0 && <span className="chips">{chips}</span>}
-        {!b.text && !b.subject && chips.length === 0 && <span className="unsupported">Empty message</span>}
-      </>
-    );
+    const emoji = item.features.includes("emoji_only");
+    b.parts.forEach((p, n) => {
+      if (p.kind === "hidden") return;
+      bubbles.push({ n, content: partContent(b, p, bubbles.length === 0), emoji: emoji && p.kind === "text" });
+    });
+    if (bubbles.length === 0) {
+      bubbles.push({
+        n: 0,
+        content: (
+          <>
+            {b.subject && <strong className="subject">{b.subject}</strong>}
+            {!b.subject && (
+              <span className="unsupported" data-testid="empty-note">
+                {b.empty ? EMPTY_NOTES[b.empty] : "Empty message"}
+              </span>
+            )}
+          </>
+        ),
+        emoji: false,
+      });
+    }
+  }
+
+  // Reactions by the bubble they sit on; a part past the last drawn one
+  // goes on the last.
+  const lastN = bubbles[bubbles.length - 1]?.n ?? 0;
+  const byPart = new Map<number, Reaction[]>();
+  for (const r of item.reactions) {
+    const on = bubbles.some((x) => x.n === r.part) ? r.part : lastN;
+    byPart.set(on, [...(byPart.get(on) ?? []), r]);
   }
 
   const side = item.from_me ? "me" : "them";
-  const showSender = group && !item.from_me && item.run_start;
+  const showSender = group && !item.from_me && (item.run_start || plain);
+  const notes: ReactNode[] = [];
+  if (item.edited) {
+    notes.push(
+      item.history.length > 0 ? (
+        <button
+          key="edited"
+          type="button"
+          className="link-button"
+          aria-expanded={showHistory}
+          onClick={(e) => {
+            e.stopPropagation();
+            setShowHistory((s) => !s);
+          }}
+        >
+          Edited
+        </button>
+      ) : (
+        <span key="edited">Edited</span>
+      ),
+    );
+  }
+  if (item.unsent_parts.length > 0) {
+    notes.push(
+      <span key="unsent-part" className="unsent">
+        {item.from_me ? "You" : senderLabel(item)} unsent part of this message
+      </span>,
+    );
+  }
+  if (item.recovered) {
+    notes.push(
+      <span key="recovered" data-testid="recovered">
+        Recovered from Recently Deleted
+      </span>,
+    );
+  }
+  if (item.thread_replies > 0 && onThread) {
+    notes.push(
+      <button
+        key="thread"
+        type="button"
+        className="link-button"
+        data-testid="thread-link"
+        onClick={(e) => {
+          e.stopPropagation();
+          onThread(item.guid);
+        }}
+      >
+        {item.thread_replies === 1 ? "1 reply" : `${item.thread_replies} replies`}
+      </button>,
+    );
+  }
+
   return (
     <div className={`line ${side}${item.run_end ? " run-end" : ""}`} data-testid="bubble-line">
-      {group && !item.from_me && (
+      {group && !item.from_me && !plain && (
         <span className="line-avatar" aria-hidden="true">
           {item.run_end && <Person />}
         </span>
       )}
       <div className="stack">
         {showSender && <span className="sender">{senderLabel(item)}</span>}
-        <div
-          className={`bubble ${emoji ? "emoji" : bubbleColor(item)}${item.run_end && !emoji ? " tail" : ""}`}
-          title={time}
-          onClick={onReveal}
-          data-testid="bubble"
-        >
-          {content}
-        </div>
+        {item.quote && !plain && <QuoteBox quote={item.quote} onOpen={() => onThread?.(item.quote?.guid ?? "")} />}
+        {bubbles.map((x, i) => {
+          const reactions = byPart.get(x.n);
+          const tail = item.run_end && !x.emoji && i === bubbles.length - 1;
+          return (
+            <div key={x.n} className={`part${reactions ? " reacted" : ""}`}>
+              {reactions && <Reactions reactions={reactions} />}
+              <div
+                className={`bubble ${x.emoji ? "emoji" : color}${tail ? " tail" : ""}`}
+                title={time}
+                onClick={onReveal}
+                data-testid="bubble"
+                data-part={x.n}
+              >
+                {x.content}
+              </div>
+            </div>
+          );
+        })}
+        {notes.length > 0 && <span className="notes">{notes}</span>}
+        {showHistory && <EditHistory item={item} />}
         {revealed && <time className="exact">{time}</time>}
       </div>
     </div>
@@ -112,5 +369,5 @@ export function Bubble({ item, group, revealed, onReveal }: Props) {
 }
 
 function senderLabel(item: Placed): string {
-  return item.sender ? formatAddress(item.sender.address) : "Someone";
+  return item.from_me ? "You" : senderName(item);
 }

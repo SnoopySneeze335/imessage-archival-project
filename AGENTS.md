@@ -158,6 +158,9 @@ what they cover; to reverse one, add a new record that supersedes it.
   `check-render`, the demo archive and its coverage test.
 - [0011](docs/decisions/0011-conversation-loading.md): the conversation
   index, the list, windows of items by position, and where the theme lives.
+- [0012](docs/decisions/0012-parts-quotes-threads.md): message parts, reply
+  quotes, threads, edit history, unsent parts and how each placeholder and
+  empty message is drawn.
 
 ## Dependencies
 

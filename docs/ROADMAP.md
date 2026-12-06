@@ -6,7 +6,7 @@ completes them.
 
 ## Next up
 
-1. **Milestone 4: Viewer**: 4a-2 in review; then 4b, 4c, 4d.
+1. **Milestone 4: Viewer**: 4b-1 in review; then 4b-2, 4c, 4d.
 2. **Milestone 5: Search**.
 
 ## 1. Foundation
@@ -94,15 +94,25 @@ the demo archive of invented data; real-data checks are counts only
 - [x] Conversation view: bubbles, grouping, time separators, virtualized 10,000+ messages
 - [x] Light and dark mode with manual toggle; phone layout
 - [x] `check-render` parts sum exactly to the totals (voice messages, reaction rows), with demo cases for an unsent voice message, a voice file on a non-voice message, and a reaction whose target is missing, covered by the add-up test
-- [ ] Check: `check-render --json` on the real archive: every entry in `sums` holds ([notes](reference/README.md#4a-2-what-the-next-run-should-show))
+- [x] Check: `check-render --json` on the real archive: the voice-message and reaction-row sums hold (115 = 113 + 2; 16,052 = 15,989 + 63 = 15,983 on targets + 69 on missing ones), 0 render errors (2026-12-06; [notes](reference/README.md#4a-2-2026-12-06))
 
-**4b: every message kind**
+**4b-1: reactions, replies, edits, placeholders** ([decision 0012](decisions/0012-parts-quotes-threads.md))
 
-- [ ] Reactions, replies, edits, unsent and recovered placeholders, system events
-- [ ] A reply whose original is not in the archive shows a "message not available" quote, not an error
-- [ ] `file:no_record` placeholder; a decision on drawing each `problem:empty:*` reason from the 4a-1 re-check
-- [ ] Link previews, app balloons and effects from stored data only
-- [ ] `view::PENDING` 4b entries built, with demo examples
+- [x] Message parts: text and attachments of one message as separate bubbles in iOS's order; reactions and quotes on the part they name
+- [x] Reactions as badges, tapping lists who reacted; removals and reactions on missing targets draw nothing
+- [x] Replies quote their original; a reply whose original is not in the archive shows a "message not available" quote, not an error
+- [x] Threads: "N replies" opens the original and its replies, each with "Show in conversation"
+- [x] Edits: "Edited" opens earlier versions; parts unsent while the rest stayed; unsent and recovered placeholders; system events
+- [x] `file:no_record` placeholder; each `problem:empty:*` reason drawn as a bubble with a note (decision 0012)
+- [x] `view::PENDING` 4b-1 entries built (`parts`, `edit_history`, `reply:quote`), with demo examples; new sums for replies, edits and reactions per part
+- [ ] Check: `check-render --json` on the real archive: every sum holds, `reply:quote` 68,785 ([notes](reference/README.md#4b-1-what-the-next-run-should-show))
+
+**4b-2: link previews, app balloons, effects**
+
+- [ ] Link previews from stored `payload_data` only (title, summary, site; opens in a new tab with `rel="noopener noreferrer"`)
+- [ ] App balloons: generic card; Apple Pay, Check In, Find My, polls with tallies; handwriting and Digital Touch as labelled cards (drawing them is out of scope for v1)
+- [ ] Bubble and screen effects, drawn locally
+- [ ] `view::PENDING` 4b-2 entries built, with demo examples
 
 **4c: attachments**
 
