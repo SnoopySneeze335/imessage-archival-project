@@ -210,6 +210,19 @@ fn check_render_prints_counts_and_guids_only() {
     assert_eq!((rx.target_missing.adds, rx.target_missing.removals), (1, 1));
     assert_eq!(report.problems["problem:reaction_target_missing"].count, 2);
 
+    // Badge colours: the group chat has a badge of each side, and one
+    // reaction stored with no sender that is not from me.
+    let rb = &report.details.reaction_badges;
+    assert!(
+        rb.mine_on_mine + rb.theirs_on_mine >= 2
+            && rb.mine_on_theirs >= 1
+            && rb.theirs_on_theirs >= 2,
+        "{rb:?}"
+    );
+    assert!(rb.blue >= 1 && rb.gray >= 2, "{rb:?}");
+    assert_eq!((rb.sender_mismatch, rb.sender_mismatch_rows), (1, 1));
+    assert_eq!(report.problems["problem:reaction_sender_mismatch"].count, 1);
+
     // Every total equals the sum of its parts, and the table says so.
     let differs: Vec<_> = report.sums.iter().filter(|s| !s.holds).collect();
     assert!(differs.is_empty(), "{differs:#?}");

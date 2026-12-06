@@ -206,6 +206,10 @@ pub const FEATURES: &[(&str, &str)] = &[
         "problem:reaction_target_missing",
         "A reaction whose message is not in the archive (hidden)",
     ),
+    (
+        "problem:reaction_sender_mismatch",
+        "A reaction whose \"from me\" flag disagrees with its sender (from me with a sender, or from someone with none)",
+    ),
 ];
 
 /// Labels not produced yet: the milestone that adds each. That PR adds its
@@ -898,6 +902,14 @@ pub(crate) struct RawReaction {
     sender: Option<HandleView>,
 }
 
+/// A reaction whose "from me" flag disagrees with its sender: from me with a
+/// sender handle, or from someone else with none. The importer never stores
+/// a sender for a message from me, so only the second can happen today; the
+/// UI draws it as "Someone" in gray.
+pub(crate) fn sender_mismatch(r: &ReactionView) -> bool {
+    r.from_me == r.sender.is_some()
+}
+
 /// The classic tapback, emoji or sticker an associated-message type names,
 /// added or removed.
 pub fn reaction_kind(kind: i64) -> Option<&'static str> {
@@ -1350,6 +1362,9 @@ fn build(
         .collect();
     if people.len() > 1 {
         f.push("reaction:several");
+    }
+    if reactions.iter().any(sender_mismatch) {
+        f.push("problem:reaction_sender_mismatch");
     }
 
     // One label each, in FEATURES order.

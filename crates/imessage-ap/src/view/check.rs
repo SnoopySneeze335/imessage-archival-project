@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use super::{
     Body, FEATURES, Item, ReactionTally, Timeline, all_reactions, file_state, load,
-    standing_reactions,
+    sender_mismatch, standing_reactions,
 };
 
 /// What one run found.
@@ -48,6 +48,31 @@ pub struct Details {
     pub replies: Replies,
     pub edits: Edits,
     pub parts: Parts,
+    pub reaction_badges: ReactionBadges,
+}
+
+/// Standing reactions as the UI draws them: whose they are against whose
+/// message they sit on, and the badges they make. A badge is one per part
+/// with reactions; it is blue when one of its reactions is mine and gray
+/// otherwise, whoever sent the message.
+///
+/// `parts.reactions_drawn = mine_on_mine + mine_on_theirs + theirs_on_mine
+/// + theirs_on_theirs`, and `badges = blue + gray`.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
+pub struct ReactionBadges {
+    pub mine_on_mine: usize,
+    pub mine_on_theirs: usize,
+    pub theirs_on_mine: usize,
+    pub theirs_on_theirs: usize,
+    pub badges: usize,
+    pub blue: usize,
+    pub gray: usize,
+    /// Drawn reactions whose "from me" disagrees with their sender (from me
+    /// with a sender, or from someone with none): the
+    /// `problem:reaction_sender_mismatch` reactions. Expected 0.
+    pub sender_mismatch: usize,
+    /// The same test over every reaction row in the archive, drawn or not.
+    pub sender_mismatch_rows: usize,
 }
 
 /// Items flagged edited (the `edited` label): `edited = with_history +
@@ -265,12 +290,33 @@ pub fn run(db: &Connection, opts: Options) -> Result<Report> {
         if !item.unsent_parts.is_empty() {
             details.edits.unsent_part_items += 1;
         }
-        let pt = &mut details.parts;
-        pt.multi_part_items += usize::from(has("parts"));
+        details.parts.multi_part_items += usize::from(has("parts"));
         let numbered = match &item.body {
             Body::Message { parts, .. } => parts.len(),
             _ => 1,
         };
+        let rb = &mut details.reaction_badges;
+        let mut badges: BTreeMap<i64, bool> = BTreeMap::new();
+        for r in &item.reactions {
+            match (r.from_me, item.from_me) {
+                (true, true) => rb.mine_on_mine += 1,
+                (true, false) => rb.mine_on_theirs += 1,
+                (false, true) => rb.theirs_on_mine += 1,
+                (false, false) => rb.theirs_on_theirs += 1,
+            }
+            rb.sender_mismatch += usize::from(sender_mismatch(r));
+            // As the UI does: a part past the last goes on the last.
+            let on = if usize::try_from(r.part).is_ok_and(|p| p < numbered) {
+                r.part
+            } else {
+                i64::try_from(numbered.saturating_sub(1)).unwrap_or(0)
+            };
+            *badges.entry(on).or_default() |= r.from_me;
+        }
+        rb.badges += badges.len();
+        rb.blue += badges.values().filter(|&&mine| mine).count();
+        rb.gray += badges.values().filter(|&&mine| !mine).count();
+        let pt = &mut details.parts;
         for r in &item.reactions {
             pt.reactions_drawn += 1;
             if usize::try_from(r.part).is_ok_and(|p| p < numbered) {
@@ -431,6 +477,15 @@ pub fn run(db: &Connection, opts: Options) -> Result<Report> {
             reacted_missing.insert(target);
         }
     }
+
+    // Reaction rows whose "from me" disagrees with their sender, drawn or
+    // not; a sender is a handle row with an address, as the view reads it.
+    details.reaction_badges.sender_mismatch_rows = count(
+        "SELECT COUNT(*) FROM reaction r
+         JOIN message m ON m.id = r.message_id
+         LEFT JOIN handle h ON h.id = m.sender_handle_id
+         WHERE (m.is_from_me != 0) = (h.address IS NOT NULL)",
+    )?;
 
     // Replies.
     let rp = &mut details.replies;
@@ -603,6 +658,19 @@ pub fn sums(r: &Report) -> Vec<Sum> {
             "parts.reactions_drawn = in_range + out_of_range",
             d.parts.reactions_drawn,
             d.parts.reactions_in_range + d.parts.reactions_out_of_range,
+        ),
+        Sum::new(
+            "parts.reactions_drawn = mine/theirs on mine/theirs",
+            d.parts.reactions_drawn,
+            d.reaction_badges.mine_on_mine
+                + d.reaction_badges.mine_on_theirs
+                + d.reaction_badges.theirs_on_mine
+                + d.reaction_badges.theirs_on_theirs,
+        ),
+        Sum::new(
+            "reaction_badges.badges = blue + gray",
+            d.reaction_badges.badges,
+            d.reaction_badges.blue + d.reaction_badges.gray,
         ),
         Sum::new(
             "problem:empty = its four reasons",

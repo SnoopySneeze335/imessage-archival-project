@@ -252,7 +252,9 @@ test("message kinds: parts, reactions, quotes, threads, edits and placeholders",
   await expect(line.getByTestId("bubble")).toHaveCount(3);
   const photo = line.locator(".part").nth(1);
   await photo.getByTestId("reactions").click();
-  await expect(photo.getByTestId("reaction-list")).toContainText("You");
+  await expect(page.getByTestId("reaction-list")).toContainText("You");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("reaction-list")).toBeHidden();
   const reply = lineWith(page, "Saved the map, thanks");
   await expect(reply.getByTestId("quote")).toContainText("Photo");
   await shot(page, info, "kinds-parts");
@@ -263,6 +265,90 @@ test("message kinds: parts, reactions, quotes, threads, edits and placeholders",
   const edited = lineWith(page, "Bring two headlamps");
   await edited.getByRole("button", { name: "Edited" }).click();
   await expect(edited.getByTestId("edit-history")).toContainText("Bring a headlamp");
+
+  expect(others).toEqual([]);
+});
+
+/** Asserts that `list` is the topmost element across its own box, and that
+ * some other message overlaps that box, so the check means something. */
+async function expectTopmost(list: ReturnType<Page["getByTestId"]>) {
+  const result = await list.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const inset = 4;
+    const points: [number, number][] = [
+      [r.left + inset, r.top + inset],
+      [r.right - inset, r.top + inset],
+      [r.left + inset, r.bottom - inset],
+      [r.right - inset, r.bottom - inset],
+      [(r.left + r.right) / 2, (r.top + r.bottom) / 2],
+    ];
+    const covered = points.filter(([x, y]) => {
+      const hit = document.elementFromPoint(x, y);
+      return !hit || !el.contains(hit);
+    });
+    const overlaps = Array.from(document.querySelectorAll('[data-testid="bubble-line"]')).some((line) => {
+      const b = line.getBoundingClientRect();
+      return b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top;
+    });
+    return { covered: covered.length, overlaps };
+  });
+  expect(result.overlaps, "the reaction list should sit over other messages").toBe(true);
+  expect(result.covered, "points of the reaction list drawn under something else").toBe(0);
+}
+
+test("reactions: badge colour follows who reacted; the list is drawn above everything", async ({ page }, info) => {
+  const others = recordOrigins(page, server.url);
+  await signIn(page, server.url);
+  await row(page, "All message kinds (group)").click();
+  await expect(page.getByTestId("conversation")).toBeVisible();
+
+  // Blue only when one of the reactions is mine, whoever sent the message.
+  const badge = async (text: string) => {
+    await scrollUpTo(page, text);
+    return lineWith(page, text).getByTestId("reactions");
+  };
+  await expect(await badge("A reaction with no sender")).toHaveAttribute("data-mine", "false");
+  await expect(await badge("Only Rowan reacted to mine")).toHaveAttribute("data-mine", "false");
+  await expect(await badge("Only I reacted to this one")).toHaveAttribute("data-mine", "true");
+  const gray = await badge("Only Avery reacted to this one");
+  await expect(gray).toHaveAttribute("data-mine", "false");
+  const blue = lineWith(page, "Only I reacted to this one").getByTestId("reactions");
+  const bg = (l: typeof gray) => l.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(await bg(gray)).not.toEqual(await bg(blue));
+
+  // Three reactions on someone else's message: a blue badge, since one is mine.
+  const several = await badge("React if you're coming Saturday");
+  await expect(several).toHaveAttribute("data-mine", "true");
+
+  // The list of who reacted sits above every neighbouring message, inside
+  // the virtualized transcript, on desktop and phone alike.
+  await several.click();
+  const list = page.getByTestId("reaction-list");
+  await expect(list).toBeVisible();
+  await expect(list.locator("li")).toHaveCount(3);
+  await expect(list).toContainText("You");
+  await expectTopmost(list);
+  await shot(page, info, "reaction-list");
+
+  // Tapping inside keeps it open. Scrolling a little moves it with its
+  // badge, still on top; scrolling the badge away or tapping elsewhere
+  // closes it.
+  await list.locator("li").first().click();
+  await expect(list).toBeVisible();
+  const before = (await list.boundingBox())?.y ?? 0;
+  await page.getByTestId("transcript").evaluate((el) => el.scrollBy(0, -40));
+  await expect.poll(async () => (await list.boundingBox())?.y ?? 0).toBeGreaterThan(before + 20);
+  await expectTopmost(list);
+  await page.getByTestId("transcript").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(list).toBeHidden();
+  await (await badge("React if you're coming Saturday")).click();
+  await expect(list).toBeVisible();
+  await page.getByTestId("conversation").getByRole("heading", { name: "All message kinds (group)" }).click();
+  await expect(list).toBeHidden();
+
+  // The reaction with no sender is listed as from Someone.
+  await (await badge("A reaction with no sender")).click();
+  await expect(list).toContainText("Someone");
 
   expect(others).toEqual([]);
 });

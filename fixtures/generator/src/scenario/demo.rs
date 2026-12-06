@@ -725,6 +725,36 @@ fn kinds_group(b: &mut Builder) {
     b.react(c, bram, &t, Tapback::Liked, false);
     b.react(c, me, &t, Tapback::Emoji, false);
 
+    // Badge colours: blue when one of the reactions is mine, gray otherwise,
+    // whoever sent the message.
+    b.label(
+        c,
+        "reaction:loved",
+        "Avery loved Bram's message: a gray badge",
+    );
+    let t = b.say(c, bram, "Only Avery reacted to this one");
+    b.react(c, avery, &t, Tapback::Loved, false);
+
+    b.label(c, "reaction:liked", "I liked Bram's message: a blue badge");
+    let t = b.say(c, bram, "Only I reacted to this one");
+    b.react(c, me, &t, Tapback::Liked, false);
+
+    b.label(
+        c,
+        "reaction:laughed",
+        "Rowan laughed at my message: a gray badge",
+    );
+    let t = b.say(c, me, "Only Rowan reacted to mine");
+    b.react(c, rowan, &t, Tapback::Laughed, false);
+
+    b.label(
+        c,
+        "problem:reaction_sender_mismatch",
+        "a reaction not from me with no sender: gray, from Someone",
+    );
+    let t = b.say(c, cleo, "A reaction with no sender");
+    b.react(c, From::H(0), &t, Tapback::Emphasized, false);
+
     b.label(c, "reply", "a reply in a group");
     b.reply(c, bram, &q, "Hi Rowan");
 
