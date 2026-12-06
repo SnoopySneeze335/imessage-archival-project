@@ -34,6 +34,8 @@ pub struct Report {
     pub problems: BTreeMap<String, Problem>,
     /// Counts that reconcile the totals above with `stats`.
     pub details: Details,
+    /// Every total with the sum of its parts (see [`sums`]); each must hold.
+    pub sums: Vec<Sum>,
 }
 
 /// Breakdowns that tie check-render's counts to the archive's own.
@@ -82,34 +84,56 @@ pub struct Attachments {
     pub unrecorded_placeholders: usize,
 }
 
-/// Messages flagged `is_audio_message`.
+/// Messages flagged `is_audio_message`. Every part comes from the same
+/// walk over the items, so:
+///
+/// - `total = drawn + unsent + not_messages + on_reactions`;
+/// - `drawn = voice + other_media + hidden_only + no_record + no_attachment`,
+///   which is the `audio_message` label's count;
+/// - the `media:voice` label's count is `voice + voice_on_other_messages`.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
 pub struct AudioMessages {
     pub total: usize,
-    /// Unsent: drawn as the unsent placeholder.
+    /// Items drawn as messages (the `audio_message` label).
+    pub drawn: usize,
+    /// Unsent: drawn as the unsent placeholder, without the label.
     pub unsent: usize,
-    /// Items with a visible voice attachment (media:voice).
+    /// Items that are events or unknown item types.
+    pub not_messages: usize,
+    /// Reaction messages with the flag (drawn on their targets).
+    pub on_reactions: usize,
+    /// Drawn, with a visible voice attachment (media:voice).
     pub voice: usize,
-    /// Items whose visible attachments are another media kind, by kind.
+    /// Drawn, whose visible attachments are another media kind, by the
+    /// first one's kind.
     pub other_media: BTreeMap<String, usize>,
-    /// Items whose only attachments are hidden.
+    /// Drawn, whose only attachments are hidden.
     pub hidden_only: usize,
-    /// Items with an attachment placeholder but no record (file:no_record).
+    /// Drawn, with an attachment placeholder but no record (file:no_record).
     pub no_record: usize,
-    /// Items with neither.
+    /// Drawn, with neither.
     pub no_attachment: usize,
+    /// Items with a visible voice attachment that are not flagged as voice
+    /// messages (a recording sent as a file): also counted by media:voice.
+    pub voice_on_other_messages: usize,
 }
 
-/// Reaction rows, and what folding them per message did.
+/// Reaction rows. Every row is an add, a removal or of an unknown kind
+/// (`rows = adds + removals + unknown_kind`), and sits either on a target in
+/// the archive or on one that is not (`on_targets` + `target_missing`, each
+/// folded per target as the view does).
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
 pub struct Reactions {
     /// Rows in `reaction`.
     pub rows: usize,
-    /// Rows whose target is not in the archive (hidden).
-    pub target_missing: usize,
+    pub adds: usize,
+    pub removals: usize,
+    pub unknown_kind: usize,
     /// On targets in the archive.
-    #[serde(flatten)]
-    pub folded: ReactionTally,
+    pub on_targets: ReactionTally,
+    /// On targets not in the archive (hidden); its rows are the
+    /// `problem:reaction_target_missing` count.
+    pub target_missing: ReactionTally,
 }
 
 /// Messages with `reply_to_guid` (stats' `replies`).
@@ -204,27 +228,36 @@ pub fn run(db: &Connection, opts: Options) -> Result<Report> {
                 missing_targets.insert(t.clone());
             }
         }
-        if let Body::Message {
-            attachments,
-            unrecorded_attachments,
-            audio_message,
-            ..
-        } = &item.body
-        {
-            details.attachments.unrecorded_placeholders += unrecorded_attachments;
-            if *audio_message {
-                let a = &mut details.audio_messages;
-                if attachments.iter().any(|x| x.media == "voice") {
-                    a.voice += 1;
-                } else if let Some(x) = attachments.first() {
-                    *a.other_media.entry(x.media.to_owned()).or_default() += 1;
-                } else if has("file:hidden") {
-                    a.hidden_only += 1;
-                } else if *unrecorded_attachments > 0 {
-                    a.no_record += 1;
-                } else {
-                    a.no_attachment += 1;
+        let a = &mut details.audio_messages;
+        match &item.body {
+            Body::Message {
+                attachments,
+                unrecorded_attachments,
+                audio_message,
+                ..
+            } => {
+                details.attachments.unrecorded_placeholders += unrecorded_attachments;
+                let voice = attachments.iter().any(|x| x.media == "voice");
+                if *audio_message {
+                    a.drawn += 1;
+                    if voice {
+                        a.voice += 1;
+                    } else if let Some(x) = attachments.first() {
+                        *a.other_media.entry(x.media.to_owned()).or_default() += 1;
+                    } else if has("file:hidden") {
+                        a.hidden_only += 1;
+                    } else if *unrecorded_attachments > 0 {
+                        a.no_record += 1;
+                    } else {
+                        a.no_attachment += 1;
+                    }
+                } else if voice {
+                    a.voice_on_other_messages += 1;
                 }
+            }
+            Body::Unsent { audio_message } => a.unsent += usize::from(*audio_message),
+            Body::Event { .. } | Body::Unknown { .. } => {
+                a.not_messages += usize::from(item_is_audio(db, item.id)?);
             }
         }
         for l in &item.features {
@@ -311,21 +344,27 @@ pub fn run(db: &Connection, opts: Options) -> Result<Report> {
     drop(q);
     drop(stmt);
 
-    // Audio messages that are not items drawn as messages.
+    // Audio messages: the archive's own total, and those that are reactions.
     details.audio_messages.total =
         count("SELECT COUNT(*) FROM message WHERE is_audio_message = 1")?;
-    details.audio_messages.unsent =
-        count("SELECT COUNT(*) FROM message WHERE is_audio_message = 1 AND is_unsent = 1")?;
+    details.audio_messages.on_reactions = count(
+        "SELECT COUNT(*) FROM message m JOIN reaction r ON r.message_id = m.id
+         WHERE m.is_audio_message = 1",
+    )?;
 
     // Reactions, folded per target as the view does.
     let rx = &mut details.reactions;
     let mut reacted_missing: HashSet<String> = HashSet::new();
     for (target, exists, raw) in all_reactions(db)? {
         rx.rows += raw.len();
+        let tally = standing_reactions(raw).1;
+        rx.adds += tally.adds;
+        rx.removals += tally.removals;
+        rx.unknown_kind += tally.unknown_kind;
         if exists {
-            rx.folded += standing_reactions(raw).1;
+            rx.on_targets += tally;
         } else {
-            rx.target_missing += raw.len();
+            rx.target_missing += tally;
             reacted_missing.insert(target);
         }
     }
@@ -351,7 +390,7 @@ pub fn run(db: &Connection, opts: Options) -> Result<Report> {
     // Every message is either an item or a reaction; anything else could
     // not be built.
     let render_errors = messages.saturating_sub(items + reactions);
-    Ok(Report {
+    let mut report = Report {
         messages,
         items,
         reactions,
@@ -361,7 +400,136 @@ pub fn run(db: &Connection, opts: Options) -> Result<Report> {
         features,
         problems,
         details,
-    })
+        sums: Vec::new(),
+    };
+    report.sums = sums(&report);
+    Ok(report)
+}
+
+/// One identity the report must satisfy: a name, the total, and the sum of
+/// its parts.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Sum {
+    pub name: &'static str,
+    pub total: usize,
+    pub parts: usize,
+    /// `total == parts`.
+    pub holds: bool,
+}
+
+impl Sum {
+    fn new(name: &'static str, total: usize, parts: usize) -> Self {
+        Self {
+            name,
+            total,
+            parts,
+            holds: total == parts,
+        }
+    }
+}
+
+/// Every way the report's counts must add up. `render` prints them and the
+/// demo test asserts them, so a gap shows on a real run as a line marked
+/// "DIFFERS" instead of a sum someone has to work out by hand.
+pub fn sums(r: &Report) -> Vec<Sum> {
+    let d = &r.details;
+    let feature = |l: &str| r.features.get(l).copied().unwrap_or(0);
+    let problem = |l: &str| r.problems.get(l).map_or(0, |p| p.count);
+    let c = &d.conversations;
+    let a = &d.attachments;
+    let per_state = |m: &BTreeMap<String, usize>| m.values().sum::<usize>();
+    let missing = |m: &BTreeMap<String, usize>| m.get("missing").copied().unwrap_or(0);
+    let au = &d.audio_messages;
+    let rx = &d.reactions;
+    let rows = |t: &ReactionTally| t.adds + t.removals + t.unknown_kind;
+    let rp = &d.replies;
+    vec![
+        Sum::new(
+            "messages = items + reactions + render errors",
+            r.messages,
+            r.items + r.reactions + r.render_errors,
+        ),
+        Sum::new(
+            "conversations.chats = listed + no_messages + reactions_only",
+            c.chats,
+            c.listed + c.no_messages + c.reactions_only,
+        ),
+        Sum::new(
+            "attachments.records = ownerless + visible + hidden + on reactions",
+            a.records,
+            a.ownerless
+                + per_state(&a.on_items_visible)
+                + per_state(&a.on_items_hidden)
+                + per_state(&a.on_reactions),
+        ),
+        Sum::new(
+            "attachments.missing_on_messages = missing visible + hidden + on reactions",
+            a.missing_on_messages,
+            missing(&a.on_items_visible) + missing(&a.on_items_hidden) + missing(&a.on_reactions),
+        ),
+        Sum::new(
+            "audio_messages.total = drawn + unsent + not_messages + on_reactions",
+            au.total,
+            au.drawn + au.unsent + au.not_messages + au.on_reactions,
+        ),
+        Sum::new(
+            "audio_message label = audio_messages.drawn",
+            feature("audio_message"),
+            au.drawn,
+        ),
+        Sum::new(
+            "audio_messages.drawn = voice + other_media + hidden_only + no_record + no_attachment",
+            au.drawn,
+            au.voice
+                + au.other_media.values().sum::<usize>()
+                + au.hidden_only
+                + au.no_record
+                + au.no_attachment,
+        ),
+        Sum::new(
+            "media:voice label = audio_messages.voice + voice_on_other_messages",
+            feature("media:voice"),
+            au.voice + au.voice_on_other_messages,
+        ),
+        Sum::new(
+            "reactions (messages) = reactions.rows",
+            r.reactions,
+            rx.rows,
+        ),
+        Sum::new(
+            "reactions.rows = adds + removals + unknown_kind",
+            rx.rows,
+            rx.adds + rx.removals + rx.unknown_kind,
+        ),
+        Sum::new(
+            "reactions.rows = on_targets rows + target_missing rows",
+            rx.rows,
+            rows(&rx.on_targets) + rows(&rx.target_missing),
+        ),
+        Sum::new(
+            "problem:reaction_target_missing = reactions.target_missing rows",
+            problem("problem:reaction_target_missing"),
+            rows(&rx.target_missing),
+        ),
+        Sum::new(
+            "replies.with_reply_to = on_items + on_reactions + self_reference",
+            rp.with_reply_to,
+            rp.on_items + rp.on_reactions + rp.self_reference,
+        ),
+        Sum::new(
+            "problem:empty = its four reasons",
+            feature("problem:empty"),
+            [
+                "problem:empty:no_body",
+                "problem:empty:body_undecoded",
+                "problem:empty:blank_text",
+                "problem:empty:only_hidden_attachments",
+            ]
+            .iter()
+            .map(|l| feature(l))
+            .sum(),
+        ),
+    ]
 }
 
 /// The report as an aligned table.
@@ -413,7 +581,28 @@ pub fn render(r: &Report) -> String {
     if let Ok(v) = serde_json::to_value(&r.details) {
         flatten(&mut out, "", &v);
     }
+    let _ = writeln!(out, "\nSums (each total = the sum of its parts)");
+    for s in &r.sums {
+        let mark = if s.holds { "ok" } else { "DIFFERS" };
+        let _ = writeln!(
+            out,
+            "  {:<88}{:>9} = {:>9}  {mark}",
+            s.name,
+            n(s.total),
+            n(s.parts)
+        );
+    }
     out
+}
+
+/// Whether a message is flagged `is_audio_message` (events and unknown
+/// items do not carry the flag in their view).
+fn item_is_audio(db: &Connection, id: i64) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT is_audio_message FROM message WHERE id = ?1",
+        [id],
+        |r| r.get(0),
+    )?)
 }
 
 /// Writes every number in `v` as `  path.to.key   value`.

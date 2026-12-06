@@ -141,6 +141,10 @@ pub fn build_demo(large: bool) -> Scenario {
     });
     kinds_chat(&mut b);
     kinds_group(&mut b);
+    // The v1 scenario likes a message that is not in the archive; take it
+    // back too, so both an add and a removal have a missing target.
+    b.wait(60);
+    b.react(12, From::Me, &guid(0xDE1E_7ED0, 1), Tapback::Liked, true);
     if large {
         b.s.chats.push(Chat {
             rowid: LARGE_CHAT,
@@ -241,6 +245,22 @@ fn kinds_chat(b: &mut Builder) {
         false,
     );
     b.s.messages[v].is_audio_message = true;
+
+    b.label(
+        c,
+        "media:voice",
+        "a voice recording sent as a file, not as a voice message",
+    );
+    b.attach(
+        c,
+        rowan,
+        "Memo.caf",
+        "audio/x-caf",
+        "com.apple.coreaudio-format",
+        Some(crate::media::caf_aac(AAC_AUDIO_SAMPLE)),
+        true,
+        false,
+    );
 
     b.label(c, "media:audio", "an audio file");
     b.attach(
@@ -370,6 +390,12 @@ fn kinds_chat(b: &mut Builder) {
 
     b.label(c, "unsent", "a message I unsent");
     let i = b.push(Some(c), me, None);
+    b.s.messages[i].date_retracted = b.s.messages[i].date + 20;
+    b.s.messages[i].date_edited = b.s.messages[i].date + 20;
+
+    b.label(c, "unsent", "a voice message I unsent");
+    let i = b.push(Some(c), me, None);
+    b.s.messages[i].is_audio_message = true;
     b.s.messages[i].date_retracted = b.s.messages[i].date + 20;
     b.s.messages[i].date_edited = b.s.messages[i].date + 20;
 
