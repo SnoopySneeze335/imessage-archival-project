@@ -1,18 +1,23 @@
-import { useEffect, useState } from "react";
-import { ApiError, fetchArchive, signOut, type ArchiveSummary } from "./api";
+import { useCallback, useEffect, useState } from "react";
+import { ApiError, fetchConversations, signOut, type ConversationList as List } from "./api";
+import { ConversationList } from "./ConversationList";
+import { ConversationView } from "./ConversationView";
+import { useRoute } from "./route";
 import { InsecureNotice } from "./SignIn";
+import { useTheme } from "./theme";
 
-const count = new Intl.NumberFormat("en-US");
-
-/** Until the conversation list arrives (Milestone 4a-2): what the archive holds. */
+/** The signed-in app: the conversation list beside (or, on a phone, before)
+ *  the open conversation, as in Messages. */
 export function Home({ onSignedOut }: { onSignedOut: () => void }) {
-  const [summary, setSummary] = useState<ArchiveSummary | null>(null);
+  const [list, setList] = useState<List | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useRoute();
+  const [theme, setTheme] = useTheme();
 
   useEffect(() => {
     const ctrl = new AbortController();
-    fetchArchive(ctrl.signal)
-      .then(setSummary)
+    fetchConversations(ctrl.signal)
+      .then(setList)
       .catch((err: unknown) => {
         if (ctrl.signal.aborted) return;
         if (err instanceof ApiError && err.status === 401) {
@@ -24,52 +29,61 @@ export function Home({ onSignedOut }: { onSignedOut: () => void }) {
     return () => ctrl.abort();
   }, [onSignedOut]);
 
-  const out = () => {
+  const out = useCallback(() => {
     signOut()
       .catch(() => undefined)
-      .finally(onSignedOut);
-  };
+      .finally(() => {
+        window.history.replaceState(null, "", "/");
+        onSignedOut();
+      });
+  }, [onSignedOut]);
+
+  const conversation = list?.conversations.find((c) => c.id === open) ?? null;
 
   return (
-    <main className="home">
-      <header>
-        <h1>imessage-ap</h1>
-        <button type="button" className="secondary" onClick={out}>
-          Sign out
-        </button>
-      </header>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-      {summary && !summary.present && (
-        <p className="muted" data-testid="no-archive">
-          No archive yet. Import a backup with <code>imessage-ap ingest</code>.
-        </p>
-      )}
-      {summary?.present && (
-        <dl className="counts" data-testid="archive-counts">
-          <div>
-            <dt>Messages</dt>
-            <dd>{count.format(summary.messages)}</dd>
-          </div>
-          <div>
-            <dt>Conversations</dt>
-            <dd>{count.format(summary.chats)}</dd>
-          </div>
-          <div>
-            <dt>Attachments</dt>
-            <dd>{count.format(summary.attachments)}</dd>
-          </div>
-          <div>
-            <dt>Backups</dt>
-            <dd>{count.format(summary.backups)}</dd>
-          </div>
-        </dl>
-      )}
-      <p className="muted">The conversation list and conversation view come in the next update.</p>
-      <InsecureNotice />
-    </main>
+    <div className="messages" data-view={conversation ? "conversation" : "list"}>
+      <div className="pane list-pane">
+        <ConversationList
+          conversations={list?.conversations ?? []}
+          selected={conversation?.id ?? null}
+          onOpen={setOpen}
+          theme={theme}
+          onTheme={setTheme}
+          onSignOut={out}
+        />
+        {error && (
+          <p className="error pad" role="alert">
+            {error}
+          </p>
+        )}
+        {!list && !error && (
+          <p className="muted pad" role="status">
+            Loading conversations…
+          </p>
+        )}
+        {list && !list.present && (
+          <p className="muted pad" data-testid="no-archive">
+            No archive yet. Import a backup with <code>imessage-ap ingest</code>.
+          </p>
+        )}
+        <div className="pad">
+          <InsecureNotice />
+        </div>
+      </div>
+      <main className="pane conversation-pane">
+        {conversation ? (
+          <ConversationView
+            key={conversation.id}
+            conversation={conversation}
+            onBack={() => setOpen(null)}
+            onSignedOut={onSignedOut}
+          />
+        ) : (
+          <p className="muted nothing-open">
+            {list && open ? "That conversation is not in the archive." : "Choose a conversation."}
+          </p>
+        )}
+      </main>
+    </div>
   );
 }
