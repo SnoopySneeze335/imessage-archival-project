@@ -13,6 +13,7 @@
 //! view does not produce yet wait in [`PENDING`].
 
 pub mod check;
+pub mod conversations;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -239,7 +240,10 @@ pub enum Body {
         app: Option<String>,
         audio_message: bool,
     },
-    Unsent,
+    Unsent {
+        /// It was a voice message.
+        audio_message: bool,
+    },
     Event {
         /// The label without its `event:` prefix, such as `renamed`.
         event: &'static str,
@@ -800,7 +804,9 @@ fn build(
     let body = if row.item_type == 0 {
         if row.unsent {
             f.push("unsent");
-            Body::Unsent
+            Body::Unsent {
+                audio_message: row.audio,
+            }
         } else {
             f.push("message");
             let text = row

@@ -1,0 +1,210 @@
+// One conversation, virtualized: only the rows on screen exist in the page,
+// and items load in windows around them, so a conversation of any length
+// opens at its newest message and scrolls to any point (decision 0011).
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ApiError, fetchItems, type Conversation, type Placed } from "./api";
+import { Bubble } from "./Bubble";
+import { conversationTitle, formatAddress, separatorTime } from "./format";
+import { ArrowDown, ChevronLeft } from "./icons";
+
+/** Items per request; windows are aligned to it. */
+const CHUNK = 100;
+/** Within this many pixels of the end counts as "at the newest message". */
+const BOTTOM_SLACK = 80;
+
+/** A guess at a row's height before it is drawn and measured. */
+function estimate(item: Placed | undefined, group: boolean): number {
+  if (!item) return 44;
+  let h = item.run_end ? 30 : 26;
+  if (item.separator) h += 34;
+  if (group && item.run_start && !item.from_me) h += 18;
+  const b = item.body;
+  if (b.kind === "message") {
+    const text = (b.text ?? "").length + (b.subject ?? "").length;
+    h += Math.max(0, Math.ceil(text / 34) - 1) * 21;
+    h += b.attachments.length * 30;
+  }
+  return h;
+}
+
+interface Props {
+  conversation: Conversation;
+  onBack: () => void;
+  onSignedOut: () => void;
+}
+
+export function ConversationView({ conversation, onBack, onSignedOut }: Props) {
+  const { id, group } = conversation;
+  const total = conversation.items;
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const items = useRef(new Map<number, Placed>());
+  const requested = useRef(new Set<number>());
+  const [, setVersion] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [atBottom, setAtBottom] = useState(true);
+  const stick = useRef(true);
+  const [revealed, setRevealed] = useState<number | null>(null);
+  const abort = useRef(new AbortController());
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    abort.current = ctrl;
+    const pending = requested.current;
+    return () => {
+      ctrl.abort();
+      // Windows still loading are asked for again on the next mount.
+      for (const c of pending) if (!loadedChunk(c)) pending.delete(c);
+    };
+  }, []);
+
+  function loadedChunk(c: number): boolean {
+    return items.current.has(c * CHUNK);
+  }
+
+  const virtualizer = useVirtualizer({
+    count: total,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: (i) => estimate(items.current.get(i), group),
+    overscan: 12,
+    paddingStart: 12,
+    paddingEnd: 12,
+    useFlushSync: false,
+    initialOffset: () => total * 44,
+  });
+
+  const load = useCallback(
+    (chunk: number) => {
+      if (requested.current.has(chunk)) return;
+      requested.current.add(chunk);
+      const start = chunk * CHUNK;
+      const end = Math.min(total, start + CHUNK);
+      const signal = abort.current.signal;
+      fetchItems(id, start, end, signal)
+        .then((w) => {
+          for (const it of w.items) items.current.set(it.index, it);
+          setVersion((v) => v + 1);
+        })
+        .catch((err: unknown) => {
+          if (signal.aborted) return;
+          requested.current.delete(chunk);
+          if (err instanceof ApiError && err.status === 401) onSignedOut();
+          else setFailed(true);
+        });
+    },
+    [id, total, onSignedOut],
+  );
+
+  const virtualItems = virtualizer.getVirtualItems();
+  const first = virtualItems[0]?.index ?? 0;
+  const last = virtualItems[virtualItems.length - 1]?.index ?? 0;
+
+  // Load the windows on screen, and one on each side.
+  useEffect(() => {
+    if (total === 0) return;
+    const from = Math.max(0, Math.floor(first / CHUNK) - 1);
+    const to = Math.min(Math.floor((total - 1) / CHUNK), Math.floor(last / CHUNK) + 1);
+    // Nearest the screen first.
+    const order: number[] = [];
+    for (let c = Math.floor(last / CHUNK); c >= from; c--) order.push(c);
+    for (let c = Math.floor(last / CHUNK) + 1; c <= to; c++) order.push(c);
+    order.forEach(load);
+  }, [first, last, total, load, attempt]);
+
+  // Until the reader scrolls up, stay at the newest message while rows
+  // above it are measured.
+  const totalSize = virtualizer.getTotalSize();
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [totalSize]);
+
+  const onScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_SLACK;
+    stick.current = bottom;
+    if (bottom !== atBottom) setAtBottom(bottom);
+  };
+
+  const toLatest = () => {
+    stick.current = true;
+    setAtBottom(true);
+    virtualizer.scrollToIndex(total - 1, { align: "end" });
+  };
+
+  const retry = () => {
+    setFailed(false);
+    setAttempt((a) => a + 1);
+  };
+
+  const title = conversationTitle(conversation);
+  const subtitle = group
+    ? `${conversation.addresses.length} people`
+    : conversation.title && conversation.addresses[0]
+      ? formatAddress(conversation.addresses[0])
+      : null;
+
+  return (
+    <section className="conversation" aria-label={title} data-testid="conversation">
+      <header className="conversation-head">
+        <button type="button" className="back" onClick={onBack} aria-label="Back to conversations">
+          <ChevronLeft />
+          <span>Back</span>
+        </button>
+        <div className="conversation-title">
+          <h2>{title}</h2>
+          {subtitle && <p className="muted small">{subtitle}</p>}
+        </div>
+      </header>
+      {failed && (
+        <p className="error load-error" role="alert">
+          Some messages could not be loaded.{" "}
+          <button type="button" className="secondary" onClick={retry}>
+            Try again
+          </button>
+        </p>
+      )}
+      <div className="transcript" ref={scrollRef} onScroll={onScroll} data-testid="transcript" data-total={total}>
+        <div className="transcript-inner" style={{ height: totalSize }}>
+          {virtualItems.map((v) => {
+            const item = items.current.get(v.index);
+            return (
+              <div
+                key={v.key}
+                data-index={v.index}
+                ref={virtualizer.measureElement}
+                className="row"
+                style={{ transform: `translateY(${v.start}px)` }}
+              >
+                {item ? (
+                  <>
+                    {item.separator && (
+                      <p className="separator" data-testid="separator">
+                        {separatorTime(item.sent_at)}
+                      </p>
+                    )}
+                    <Bubble
+                      item={item}
+                      group={group}
+                      revealed={revealed === item.index}
+                      onReveal={() => setRevealed((r) => (r === item.index ? null : item.index))}
+                    />
+                  </>
+                ) : (
+                  <div className="placeholder" aria-hidden="true" />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {!atBottom && (
+        <button type="button" className="to-latest" onClick={toLatest} aria-label="Jump to the newest message">
+          <ArrowDown />
+        </button>
+      )}
+    </section>
+  );
+}

@@ -231,3 +231,26 @@ Known counting gaps, not explained:
    removals are `removals_without_add`, and `reaction:removed` is 0, as
    predicted.
 
+
+### 4a-2: what the next run should show
+
+4a-2 closes both gaps. check-render now lists every identity under `sums`
+(in `--json`) and in a "Sums" section at the end of the table, each with
+the total, the sum of its parts and `ok` or `DIFFERS`.
+
+- **Voice messages.** Every part is counted in the same walk over the items.
+  `audio_messages.total` (115 in the re-check) = `drawn` + `unsent` +
+  `not_messages` + `on_reactions`, and `drawn` equals the `audio_message`
+  label (113). The two unsent voice messages are expected under `unsent`,
+  which used to be a separate query. `media:voice` (110) = `voice` (109) +
+  `voice_on_other_messages`, expected 1: a voice file on a message not
+  flagged as a voice message.
+- **Reaction rows.** Every row is folded. `reactions.rows` (16,052) = `adds`
+  + `removals` + `unknown_kind`, and also `on_targets` rows + `target_missing`
+  rows. The 69 rows on missing targets are now split into their own adds and
+  removals, and equal `problem:reaction_target_missing`.
+
+The JSON shape changed: `audio_messages` gains `drawn`, `not_messages`,
+`on_reactions` and `voice_on_other_messages`; `reactions` has top-level
+`adds`, `removals` and `unknown_kind`, the old flattened tally moved under
+`on_targets`, and `target_missing` is now a tally, not a count.

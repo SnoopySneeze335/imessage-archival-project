@@ -185,29 +185,37 @@ fn check_render_prints_counts_and_guids_only() {
     let au = &d.audio_messages;
     let other: usize = au.other_media.values().sum();
     assert_eq!(
-        au.unsent + au.voice + other + au.hidden_only + au.no_record + au.no_attachment,
-        au.total
+        au.total,
+        common::count(
+            &conn,
+            "SELECT COUNT(*) FROM message WHERE is_audio_message = 1"
+        )
     );
-    assert!(au.no_record >= 1 && other >= 1);
+    // An example of each part: a voice message, one stored as M4A, one with
+    // no file record, an unsent one, and a recording sent as a plain file.
+    assert!(au.voice >= 1 && other >= 1 && au.no_record >= 1);
+    assert!(au.unsent >= 1 && au.voice_on_other_messages >= 1);
     let rx = &d.reactions;
-    let f = &rx.folded;
     assert_eq!(
-        f.adds + f.removals + f.unknown_kind + rx.target_missing,
-        rx.rows
+        rx.rows,
+        common::count(&conn, "SELECT COUNT(*) FROM reaction")
     );
-    assert_eq!(rx.rows, report.reactions);
-    assert!(f.removals_matched >= 1 && f.removals_without_add >= 1 && f.removals_other_kind >= 1);
-    let empty: usize = [
-        "problem:empty:no_body",
-        "problem:empty:body_undecoded",
-        "problem:empty:blank_text",
-        "problem:empty:only_hidden_attachments",
-    ]
-    .iter()
-    .map(|l| report.features[*l])
-    .sum();
-    assert_eq!(empty, report.features["problem:empty"]);
-    assert_eq!(report.problems["problem:reaction_target_missing"].count, 1);
+    assert!(
+        rx.on_targets.removals_matched >= 1
+            && rx.on_targets.removals_without_add >= 1
+            && rx.on_targets.removals_other_kind >= 1
+    );
+    // The reactions whose target is missing: one add and one removal, both
+    // counted among the adds and removals.
+    assert_eq!((rx.target_missing.adds, rx.target_missing.removals), (1, 1));
+    assert_eq!(report.problems["problem:reaction_target_missing"].count, 2);
+
+    // Every total equals the sum of its parts, and the table says so.
+    let differs: Vec<_> = report.sums.iter().filter(|s| !s.holds).collect();
+    assert!(differs.is_empty(), "{differs:#?}");
+    assert!(report.sums.len() >= 14);
+    assert!(table.contains("Sums (each total = the sum of its parts)"));
+    assert!(!table.contains("DIFFERS"));
 }
 
 #[test]

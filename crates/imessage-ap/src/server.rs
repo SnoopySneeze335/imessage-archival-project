@@ -14,7 +14,7 @@ use std::{
 use anyhow::Result;
 use axum::{
     Json, Router,
-    extract::{ConnectInfo, MatchedPath, Request, State},
+    extract::{ConnectInfo, MatchedPath, Path as UrlPath, Query, Request, State},
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -32,6 +32,7 @@ use crate::{
     auth::{self, IpRange, RateLimiter},
     dirs::Dirs,
     userdb,
+    view::conversations::{self, Index, WindowError},
 };
 
 /// Content-Security-Policy sent with every response. The app never loads
@@ -60,6 +61,9 @@ pub struct AppState {
     /// The first-run setup code, while no password is set.
     setup_code: Mutex<Option<String>>,
     limiter: Mutex<RateLimiter>,
+    /// The conversation index, rebuilt when an import changes the archive
+    /// (decision 0011).
+    index: Mutex<Option<Arc<Index>>>,
 }
 
 impl AppState {
@@ -82,6 +86,7 @@ impl AppState {
             user: Mutex::new(user),
             setup_code: Mutex::new(setup_code),
             limiter: Mutex::new(RateLimiter::default()),
+            index: Mutex::new(None),
         }))
     }
 
@@ -92,6 +97,28 @@ impl AppState {
 
     fn user(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.user.lock().expect("user.db connection")
+    }
+
+    /// The conversation index for the archive as it is now. Building it
+    /// reads every conversation once; later requests reuse it until an
+    /// import changes the archive.
+    fn index(&self, db: &Connection) -> Result<Arc<Index>> {
+        let key = conversations::key(db)?;
+        let mut cached = self.index.lock().expect("conversation index");
+        if let Some(index) = cached.as_ref()
+            && index.key == key
+        {
+            return Ok(index.clone());
+        }
+        let started = Instant::now();
+        let index = Arc::new(Index::build(db)?);
+        tracing::info!(
+            conversations = index.len(),
+            ms = started.elapsed().as_millis() as u64,
+            "conversation index built"
+        );
+        *cached = Some(index.clone());
+        Ok(index)
     }
 
     fn origin(&self, req_headers: &HeaderMap, peer: Option<IpAddr>) -> auth::Origin {
@@ -372,6 +399,72 @@ async fn archive_summary(State(state): State<Shared>) -> Result<Json<ArchiveSumm
     Ok(Json(summary))
 }
 
+#[derive(Serialize)]
+struct ConversationList {
+    /// archive.db exists.
+    present: bool,
+    conversations: Vec<conversations::Summary>,
+}
+
+async fn conversation_list(
+    State(state): State<Shared>,
+) -> Result<Json<ConversationList>, ApiError> {
+    let list = tokio::task::spawn_blocking(move || -> Result<ConversationList> {
+        if !archive::path(&state.config.dirs).is_file() {
+            return Ok(ConversationList {
+                present: false,
+                conversations: Vec::new(),
+            });
+        }
+        let db = archive::open_read_only(&state.config.dirs)?;
+        let index = state.index(&db)?;
+        Ok(ConversationList {
+            present: true,
+            conversations: index.list(&db)?,
+        })
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!(e))??;
+    Ok(Json(list))
+}
+
+#[derive(Deserialize)]
+struct WindowQuery {
+    start: usize,
+    end: usize,
+}
+
+async fn conversation_items(
+    State(state): State<Shared>,
+    UrlPath(id): UrlPath<String>,
+    Query(q): Query<WindowQuery>,
+) -> Result<Json<conversations::Window>, ApiError> {
+    let window = tokio::task::spawn_blocking(move || {
+        if !archive::path(&state.config.dirs).is_file() {
+            return Ok(Err(WindowError::NoSuchConversation));
+        }
+        let db = archive::open_read_only(&state.config.dirs)?;
+        let index = state.index(&db)?;
+        index.window(&db, &id, q.start, q.end)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!(e))??;
+    match window {
+        Ok(w) => Ok(Json(w)),
+        Err(WindowError::NoSuchConversation) => Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "No such conversation.".into(),
+        )),
+        Err(WindowError::BadRange) => Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "Ask for between 1 and {} items inside the conversation.",
+                conversations::MAX_WINDOW
+            ),
+        )),
+    }
+}
+
 async fn api_not_found() -> StatusCode {
     StatusCode::NOT_FOUND
 }
@@ -430,6 +523,8 @@ fn spa(web_dir: &Path) -> ServeDir<ServeFile> {
 pub fn router(state: Shared) -> Router {
     let protected = Router::new()
         .route("/archive", get(archive_summary))
+        .route("/conversations", get(conversation_list))
+        .route("/conversations/{id}/items", get(conversation_items))
         .fallback(api_not_found)
         .layer(middleware::from_fn_with_state(
             state.clone(),

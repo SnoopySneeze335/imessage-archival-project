@@ -83,3 +83,104 @@ export function signOut(): Promise<void> {
 export function fetchArchive(signal?: AbortSignal): Promise<ArchiveSummary> {
   return request<ArchiveSummary>("/api/archive", { signal });
 }
+
+// ---- Conversations (decision 0011). Shapes mirror crates/imessage-ap/src/view.
+
+export interface Handle {
+  id: number;
+  address: string;
+}
+
+export type MediaKind = "web_image" | "image" | "video" | "voice" | "audio" | "sticker" | "other";
+export type FileState = "ok" | "missing" | "no_path" | "derivative_failed" | "not_copied" | "derivative_pending";
+
+export interface Attachment {
+  guid: string;
+  name: string | null;
+  mime_type: string | null;
+  media: MediaKind;
+  state: FileState;
+  sha256: string | null;
+  bytes: number | null;
+}
+
+export interface Reaction {
+  kind: string;
+  emoji: string | null;
+  from_me: boolean;
+  sender: Handle | null;
+  part: number;
+}
+
+export type Body =
+  | {
+      kind: "message";
+      text: string | null;
+      subject: string | null;
+      attachments: Attachment[];
+      unrecorded_attachments: number;
+      balloon: "url" | "app" | null;
+      app: string | null;
+      audio_message: boolean;
+    }
+  | { kind: "unsent"; audio_message: boolean }
+  | { kind: "event"; event: string; other: Handle | null; title: string | null }
+  | { kind: "unknown"; item_type: number };
+
+export interface Item {
+  id: number;
+  guid: string;
+  /** Milliseconds since 1970, UTC. */
+  sent_at: number | null;
+  from_me: boolean;
+  sender: Handle | null;
+  service: string | null;
+  body: Body;
+  edited: boolean;
+  recovered: boolean;
+  reply_to: string | null;
+  effect: string | null;
+  reactions: Reaction[];
+  features: string[];
+}
+
+export interface Placed extends Item {
+  index: number;
+  separator: boolean;
+  run_start: boolean;
+  run_end: boolean;
+}
+
+export interface Conversation {
+  /** A chat id, or "unfiled". */
+  id: string;
+  title: string | null;
+  addresses: string[];
+  group: boolean;
+  service: string | null;
+  items: number;
+  last: Item;
+}
+
+export interface ConversationList {
+  present: boolean;
+  conversations: Conversation[];
+}
+
+export interface ItemWindow {
+  total: number;
+  start: number;
+  items: Placed[];
+}
+
+/** Most items one window may hold (the server's MAX_WINDOW). */
+export const MAX_WINDOW = 300;
+
+export function fetchConversations(signal?: AbortSignal): Promise<ConversationList> {
+  return request<ConversationList>("/api/conversations", { signal });
+}
+
+export function fetchItems(id: string, start: number, end: number, signal?: AbortSignal): Promise<ItemWindow> {
+  const q = new URLSearchParams({ start: String(start), end: String(end) });
+  return request<ItemWindow>(`/api/conversations/${encodeURIComponent(id)}/items?${q.toString()}`, { signal });
+}

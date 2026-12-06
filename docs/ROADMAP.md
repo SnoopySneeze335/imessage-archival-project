@@ -6,7 +6,7 @@ completes them.
 
 ## Next up
 
-1. **Milestone 4: Viewer**: 4a-1 in review; then 4a-2, 4b, 4c, 4d.
+1. **Milestone 4: Viewer**: 4a-2 in review; then 4b, 4c, 4d.
 2. **Milestone 5: Search**.
 
 ## 1. Foundation
@@ -90,10 +90,11 @@ the demo archive of invented data; real-data checks are counts only
 
 **4a-2: conversation list and view**
 
-- [ ] Conversation list, recent and alphabetical, with search at the top (filters by name or number); chats with no items are not listed (counted by `check-render`)
-- [ ] Conversation view: bubbles, grouping, time separators, virtualized 10,000+ messages
-- [ ] Light and dark mode with manual toggle; phone layout
-- [ ] `check-render` parts sum exactly to the totals (voice messages, reaction rows), with demo cases for an unsent voice message, a voice file on a non-voice message, and a reaction whose target is missing, covered by the add-up test
+- [x] Conversation list, recent and alphabetical, with search at the top (filters by name or number); chats with no items are not listed (counted by `check-render`) ([decision 0011](decisions/0011-conversation-loading.md))
+- [x] Conversation view: bubbles, grouping, time separators, virtualized 10,000+ messages
+- [x] Light and dark mode with manual toggle; phone layout
+- [x] `check-render` parts sum exactly to the totals (voice messages, reaction rows), with demo cases for an unsent voice message, a voice file on a non-voice message, and a reaction whose target is missing, covered by the add-up test
+- [ ] Check: `check-render --json` on the real archive: every entry in `sums` holds ([notes](reference/README.md#4a-2-what-the-next-run-should-show))
 
 **4b: every message kind**
 

@@ -61,17 +61,16 @@ test.describe("demo archive", () => {
   });
   test.afterEach(async () => server.stop());
 
-  test("sign in to the demo and see its counts", async ({ page }, info) => {
+  test("sign in to the demo and see its conversations", async ({ page }, info) => {
     const others = recordOrigins(page, server.url);
     await page.goto(server.url);
     await expect(page.getByTestId("demo-notice")).toBeVisible();
     await page.screenshot({ path: info.outputPath(`sign-in-${info.project.name}.png`) });
     await page.getByLabel("Password").fill("demo1234");
     await page.getByRole("button", { name: "Sign in" }).click();
-    const counts = page.getByTestId("archive-counts");
-    await expect(counts).toBeVisible();
-    await expect(counts).toContainText("Messages");
-    await expect(counts).toContainText("25,");
+    const list = page.getByTestId("conversation-list");
+    await expect(list).toBeVisible();
+    await expect(list).toContainText("All message kinds");
     await page.screenshot({ path: info.outputPath(`home-${info.project.name}.png`) });
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
