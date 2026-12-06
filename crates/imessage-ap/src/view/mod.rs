@@ -13,6 +13,7 @@
 //! view does not produce yet wait in [`PENDING`].
 
 pub mod check;
+pub mod conversations;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
