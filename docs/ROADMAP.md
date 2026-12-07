@@ -6,7 +6,7 @@ completes them.
 
 ## Next up
 
-1. **Milestone 4: Viewer**: 4c-1 in review; then 4c-2, 4d.
+1. **Milestone 4: Viewer**: 4c-2 in progress; then 4d.
 2. **Milestone 5: Search**.
 
 ## 1. Foundation
@@ -122,7 +122,7 @@ the demo archive of invented data; real-data checks are counts only
 - [x] `/api/files/{sha256}/{variant}`: thumbnails, previews and conversions before originals, range requests, immutable caching, documents only download
 - [x] Inline images (sized from their thumbnails), video and audio (nothing loads before Play); a full-screen view of one image; sticker reactions and link previews draw their images
 - [x] Missing-file placeholders with name and type; `view::PENDING` empty; check-render counts what each drawn file loads
-- [ ] Check: `check-render --json` on the real archive: every sum holds, `files.no_file` matches the missing visible files ([notes](reference/README.md#4c-1-what-the-next-run-should-show))
+- [x] Check: `check-render --json` on the real archive: every sum holds, `files.no_file` 40 = the 38 missing + 2 no-path visible files drawn as parts; 2,374 of 2,480 link previews have only untyped files (2026-12-06; [notes](reference/README.md#4c-1-2026-12-06))
 
 **4c-2: viewer and gallery**
 

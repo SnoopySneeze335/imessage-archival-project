@@ -408,3 +408,36 @@ every 4b-2 count stays the same. `view::PENDING` is empty, and
   many of the voters named by their message's sender have a payload handle
   equal to that sender's address, which shows what iOS stores as
   `participantHandle`.
+
+### 4c-1 (2026-12-06)
+
+Run with the 4c-1 image (PR #15). Which messages are items did not change:
+371,159 messages = 355,107 items + 16,052 reactions, 883 conversations, 0
+render errors; `file:no_record` 19 and `balloon:url` 2,480 as before. The
+shared output held the totals, the file labels and `details.files`; every
+identity below was recomputed from those counts and holds.
+
+- **Files.** 17,854 attachments drawn as parts = 17,814 with URLs + 40
+  with no file, and the 40 are `file:missing` 38 + `file:no_path` 2. Of the
+  17,981 visible files (17,932 ok + 47 missing + 2 no path), 127 are not
+  drawn as parts, 9 of them missing: a link-preview or app-balloon message
+  is one card part, so its files are not parts. So `no_file` matches the
+  missing visible files drawn as parts, as predicted.
+- **What each file loads.** 17,814 = 16,123 to view + 1,515 to play + 176
+  download only. View: 5,902 previews + 10,221 originals (photos browsers
+  show as they are). Play: 1,488 through a `video` or `audio` variant + 27
+  originals. The 1,488 include the videos derive marked `original` (no
+  conversion needed): their `video` variant serves the blob, so they read
+  the original when played but are counted as converted; the 27 are audio
+  files and videos with no `video` derivative. 17,501 have a thumbnail.
+  353 originals are not sent inline (documents, unknown types and formats
+  browsers cannot show); `media:other` is 179.
+- **Link previews.** 2,480 = 1 with an image + 0 missing + 2,479 with no
+  image attachment, and 2,374 of those 2,479 have attachments typed `other`.
+  Decision 0014 expected this: iOS stores preview images untyped
+  (`.pluginPayloadAttachment`), so they need their type detected at import
+  (4c-2).
+- **Sticker reactions.** All 681 drawn sticker reactions have their image.
+- **Poll voters.** 4 votes = 1 by you + 3 named by their sender + 0 by the
+  payload alone. All 3 payload handles equal the sender's address, so iOS
+  stores the voter's own address as `participantHandle`.
