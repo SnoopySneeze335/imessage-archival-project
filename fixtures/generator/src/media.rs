@@ -22,6 +22,69 @@ pub fn png(size: u32, a: [u8; 3], b: [u8; 3]) -> Vec<u8> {
     out
 }
 
+/// A `size`×`size` GIF89a that loops through `frames` frames (one frame is
+/// a still): a two-colour checkerboard whose squares swap each frame. The
+/// image data is LZW with a clear code before every two pixels, so no code
+/// grows past three bits and no compressor is needed.
+pub fn gif(size: u16, frames: usize, a: [u8; 3], b: [u8; 3]) -> Vec<u8> {
+    let mut out = b"GIF89a".to_vec();
+    out.extend_from_slice(&size.to_le_bytes());
+    out.extend_from_slice(&size.to_le_bytes());
+    // A global colour table of 4 entries (2 bits), background 0.
+    out.extend_from_slice(&[0x81, 0, 0]);
+    out.extend_from_slice(&a);
+    out.extend_from_slice(&b);
+    out.extend_from_slice(&[0; 6]);
+    if frames > 1 {
+        // NETSCAPE2.0: loop forever.
+        out.extend_from_slice(b"\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00");
+    }
+    for f in 0..frames {
+        // Graphic control: 0.30 s per frame.
+        out.extend_from_slice(&[0x21, 0xF9, 4, 0, 30, 0, 0, 0]);
+        out.push(0x2C);
+        out.extend_from_slice(&[0, 0, 0, 0]);
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.push(0); // no local colour table, not interlaced
+        out.push(2); // LZW minimum code size
+        let (clear, stop) = (4u32, 5u32);
+        let mut codes = Vec::new();
+        let mut n = 0;
+        for y in 0..u32::from(size) {
+            for x in 0..u32::from(size) {
+                if n % 2 == 0 {
+                    codes.push(clear);
+                }
+                codes.push((x / 4 + y / 4 + f as u32) % 2);
+                n += 1;
+            }
+        }
+        codes.push(stop);
+        // Three-bit codes, least significant bit first.
+        let (mut bits, mut acc, mut data) = (0u32, 0u32, Vec::new());
+        for c in codes {
+            acc |= c << bits;
+            bits += 3;
+            while bits >= 8 {
+                data.push(acc as u8);
+                acc >>= 8;
+                bits -= 8;
+            }
+        }
+        if bits > 0 {
+            data.push(acc as u8);
+        }
+        for block in data.chunks(255) {
+            out.push(block.len() as u8);
+            out.extend_from_slice(block);
+        }
+        out.push(0);
+    }
+    out.push(0x3B);
+    out
+}
+
 /// A short mono 16-bit PCM Core Audio File (.caf), like a voice message.
 pub fn caf_voice(sample_rate: u32, samples: u32) -> Vec<u8> {
     let mut out = Vec::new();
@@ -289,5 +352,29 @@ mod tests {
     #[test]
     fn adler32_matches_reference() {
         assert_eq!(adler32(b"Wikipedia"), 0x11E6_0398);
+    }
+
+    /// ImageMagick (where installed) reads every frame at its size.
+    #[test]
+    fn gifs_decode() {
+        let dir = std::env::temp_dir().join(format!("fixture-gif-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.gif");
+        std::fs::write(&path, gif(24, 3, [200, 40, 40], [240, 240, 240])).unwrap();
+        let out = std::process::Command::new("identify")
+            .args(["-format", "%wx%h\\n"])
+            .arg(&path)
+            .output();
+        let _ = std::fs::remove_dir_all(&dir);
+        let Ok(out) = out else { return };
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "24x24\n24x24\n24x24\n"
+        );
     }
 }

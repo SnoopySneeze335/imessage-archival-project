@@ -10,6 +10,12 @@
 //! Previews and audio/video conversions are queued here and made later by
 //! the background queue (Milestone 3b). Logs and issues carry counts and
 //! GUIDs only, never file names.
+//!
+//! A new file whose record names no type this version knows, such as a
+//! link-preview image stored as `.pluginPayloadAttachment`, is typed by its
+//! first bytes (decision 0016); files stored before that are typed the same
+//! way by [`type_by_bytes`], once each. A GIF, by its record or its bytes,
+//! is queued for an animated copy.
 
 use std::{
     collections::VecDeque,
@@ -95,6 +101,12 @@ pub struct Counts {
     pub thumbnails_retried: usize,
     /// Previews and conversions queued for the background queue.
     pub derivatives_queued: usize,
+    /// Stored files whose record named no type, read for their type.
+    pub blobs_checked: usize,
+    /// Of those, files typed by their bytes (image, video, ...).
+    pub blobs_typed_by_bytes: usize,
+    /// Stored files that could not be read for their type; retried next run.
+    pub blobs_unreadable: usize,
     /// Files of this backup still to copy when the run ended.
     pub files_pending_at_end: usize,
     /// Thumbnails still to make when the run ended.
@@ -156,6 +168,9 @@ pub fn run(backup_dir: &Path, dirs: &Dirs, opts: &Options) -> Result<Summary> {
     let result = (|| -> Result<()> {
         counts.temporary_files_removed = blobs::reset_tmp(dirs)?;
         copy_files(&db, &backup, dirs, source_id, run_id, opts, &mut counts)?;
+        if !opts.stop.load(Ordering::SeqCst) {
+            type_by_bytes(&db, dirs, opts, &mut counts)?;
+        }
         if !opts.stop.load(Ordering::SeqCst) {
             if let Err(why) = media::check_thumbnail_tools() {
                 tracing::warn!(reason = %why, "thumbnails stay pending");
@@ -224,6 +239,8 @@ struct Work {
     backup_file_id: String,
     guid: String,
     kind: MediaKind,
+    /// The record names a GIF: queue an animated copy.
+    gif: bool,
 }
 
 /// Groups writes into transactions of a few seconds each.
@@ -305,6 +322,7 @@ fn copy_files(
                 backup_file_id: r.get(2)?,
                 guid: r.get(3)?,
                 kind: MediaKind::classify(mime.as_deref(), uti.as_deref(), name.as_deref()),
+                gif: MediaKind::is_gif_record(mime.as_deref(), uti.as_deref(), name.as_deref()),
             })
         })?
         .collect::<Result<_, _>>()?;
@@ -312,12 +330,9 @@ fn copy_files(
     tracing::info!(source_id, files = work.len(), "copying attachment files");
 
     let mut add_blob = db.prepare_cached(
-        "INSERT INTO blob (sha256, size, media_kind, first_stored_at) VALUES (?1, ?2, ?3, ?4)
+        "INSERT INTO blob (sha256, size, media_kind, first_stored_at, byte_type, typed_by_bytes)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT (sha256) DO NOTHING",
-    )?;
-    let mut queue = db.prepare_cached(
-        "INSERT INTO derivative (sha256, kind, status, recipe) VALUES (?1, ?2, 'pending', ?3)
-         ON CONFLICT DO NOTHING",
     )?;
     let mut set_hash = db.prepare_cached(
         "UPDATE attachment_source SET sha256 = ?3 WHERE attachment_id = ?1 AND source_id = ?2",
@@ -362,21 +377,31 @@ fn copy_files(
             }
             Ok(s) => {
                 counts.bytes_read += s.size;
+                // A record that names no known type: read the copy just
+                // written for one (cheap). An unreadable head leaves it to
+                // `type_by_bytes` on the next run.
+                let byte_type = if w.kind == MediaKind::Other {
+                    media::sniff(&blobs::blob_path(dirs, &s.sha256)).ok()
+                } else {
+                    None
+                };
+                let (kind, by_bytes) = typed(w.kind, byte_type);
                 let added = add_blob.execute(params![
                     s.sha256,
                     s.size as i64,
-                    w.kind.as_str(),
-                    now_ns()
+                    kind.as_str(),
+                    now_ns(),
+                    byte_type,
+                    by_bytes
                 ])? == 1;
                 if added {
                     // Also covers a blob an interrupted run renamed into
                     // place but did not get to record.
                     counts.blobs_added += 1;
                     counts.bytes_stored += s.size;
-                    for (kind, recipe) in w.kind.derivatives() {
-                        queue.execute(params![s.sha256, kind, recipe])?;
-                        counts.derivatives_queued += usize::from(*kind != "thumb");
-                    }
+                    counts.blobs_typed_by_bytes += usize::from(by_bytes);
+                    let gif = w.gif || byte_type == Some("image/gif");
+                    counts.derivatives_queued += queue_derivatives(db, &s.sha256, kind, gif)?;
                 } else {
                     counts.duplicates_skipped += 1;
                 }
@@ -399,6 +424,95 @@ fn copy_files(
         }
     }
     batch.commit()?;
+    Ok(())
+}
+
+/// The kind a file is treated as: its record's, unless the record named no
+/// type this version knows and the bytes do. Returns whether the bytes
+/// decided it.
+fn typed(record: MediaKind, byte_type: Option<&str>) -> (MediaKind, bool) {
+    match (record, byte_type.map(MediaKind::from_byte_type)) {
+        (MediaKind::Other, Some(k)) if k != MediaKind::Other => (k, true),
+        _ => (record, false),
+    }
+}
+
+/// Queues the derivatives a new file of `kind` needs: those of its kind,
+/// and an animated copy of a GIF (by its record or its bytes). Returns how
+/// many besides the thumbnail were queued.
+fn queue_derivatives(db: &Connection, sha256: &str, kind: MediaKind, gif: bool) -> Result<usize> {
+    let mut queue = db.prepare_cached(
+        "INSERT INTO derivative (sha256, kind, status, recipe) VALUES (?1, ?2, 'pending', ?3)
+         ON CONFLICT DO NOTHING",
+    )?;
+    let mut queued = 0;
+    for (k, recipe) in kind.derivatives() {
+        let n = queue.execute(params![sha256, k, recipe])?;
+        queued += if *k == "thumb" { 0 } else { n };
+    }
+    if kind == MediaKind::WebImage && gif {
+        queued += queue.execute(params![sha256, "anim", media::ANIM_RECIPE])?;
+    }
+    Ok(queued)
+}
+
+/// Reads the first bytes of every stored file whose record named no type
+/// this version knows (`media_kind` `other`, never read before) and types
+/// it by them, queuing the thumbnail and conversions it now needs. Each
+/// file is read once: its `byte_type` records what was found, even when
+/// nothing was. These reads go to the blob store (on snoopyserver, the
+/// array) and are a few dozen bytes each.
+pub fn type_by_bytes(
+    db: &Connection,
+    dirs: &Dirs,
+    opts: &Options,
+    counts: &mut Counts,
+) -> Result<()> {
+    let work: Vec<String> = db
+        .prepare(
+            "SELECT sha256 FROM blob WHERE media_kind = 'other' AND byte_type IS NULL
+             ORDER BY sha256",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    if work.is_empty() {
+        return Ok(());
+    }
+    tracing::info!(files = work.len(), "reading untyped files for their type");
+    let mut set = db.prepare_cached(
+        "UPDATE blob SET byte_type = ?2, media_kind = ?3, typed_by_bytes = ?4 WHERE sha256 = ?1",
+    )?;
+    let mut batch = Batch::new(db);
+    for sha256 in &work {
+        if opts.stop.load(Ordering::SeqCst) {
+            break;
+        }
+        let byte_type = match media::sniff(&blobs::blob_path(dirs, sha256)) {
+            Ok(t) => t,
+            Err(e) => {
+                counts.blobs_unreadable += 1;
+                tracing::warn!(sha256 = %sha256, error_kind = ?e.kind(), "could not read a stored file");
+                continue;
+            }
+        };
+        counts.blobs_checked += 1;
+        let (kind, by_bytes) = typed(MediaKind::Other, Some(byte_type));
+        batch.begin()?;
+        set.execute(params![sha256, byte_type, kind.as_str(), by_bytes])?;
+        if by_bytes {
+            counts.blobs_typed_by_bytes += 1;
+            let gif = byte_type == "image/gif";
+            counts.derivatives_queued += queue_derivatives(db, sha256, kind, gif)?;
+        }
+        batch.done_one(BATCH_FILES)?;
+    }
+    batch.commit()?;
+    tracing::info!(
+        checked = counts.blobs_checked,
+        typed = counts.blobs_typed_by_bytes,
+        unreadable = counts.blobs_unreadable,
+        "untyped files read"
+    );
     Ok(())
 }
 

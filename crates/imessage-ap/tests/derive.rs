@@ -426,13 +426,30 @@ fn a_plan_converts_nothing() {
     assert!(derived(&data) == files);
 }
 
+/// The upgrade from schema 4 or 5: `attachments` reads the files whose
+/// record names no type (decision 0016), then `derive` runs as before.
 #[test]
 fn a_schema_4_archive_migrates_and_then_derives() {
     let dir = tempfile::tempdir().unwrap();
     let want = imported(&dir, "fresh");
     derive(&want, &Options::default());
-    let data = imported(&dir, "migrated");
+    let backup = dir.path().join("migrated-backup");
+    let data = dir.path().join("migrated");
+    generate_variant(&backup, Variant::V1).unwrap();
+    ingest::run(&backup, &Dirs::under(&data)).unwrap();
+    attachments::run(
+        &backup,
+        &Dirs::under(&data),
+        &attachments::Options::default(),
+    )
+    .unwrap();
     downgrade_to_v4(&archive_db(&data));
+    attachments::run(
+        &backup,
+        &Dirs::under(&data),
+        &attachments::Options::default(),
+    )
+    .unwrap();
     derive(&data, &Options::default());
     assert!(canonical_dump(&archive_db(&data)) == canonical_dump(&archive_db(&want)));
 }

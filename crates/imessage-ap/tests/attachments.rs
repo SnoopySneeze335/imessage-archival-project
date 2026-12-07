@@ -529,7 +529,7 @@ fn schema_2_archive_migrates_and_then_copies() {
     let data = e.data("migrated");
     ingest::run(&e.v1, &Dirs::under(&data)).unwrap();
     downgrade_to_v2(&archive_db(&data));
-    assert_eq!(archive::migrations().len(), 5);
+    assert_eq!(archive::migrations().len(), 6);
     copy(&e.v1, &data, &Options::default());
     assert!(canonical_dump(&archive_db(&data)) == canonical_dump(&archive_db(&want)));
 }

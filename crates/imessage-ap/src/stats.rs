@@ -48,6 +48,11 @@ pub struct ArchiveStats {
     /// Distinct files in /data/blobs and their total size.
     pub blobs: u64,
     pub blob_bytes: u64,
+    /// Blobs by how they are treated: web_image, image, video, voice,
+    /// audio, other.
+    pub blobs_by_kind: BTreeMap<String, u64>,
+    /// Blobs whose record named no type, typed by their bytes (decision 0016).
+    pub blobs_typed_by_bytes: u64,
     /// Copied files whose content was already stored (copied minus blobs).
     pub duplicates_skipped: u64,
     pub thumbnails_made: u64,
@@ -57,23 +62,31 @@ pub struct ArchiveStats {
     pub derivatives_failed: u64,
     /// Size of every file in /data/derived (thumbnails, previews, conversions).
     pub derivative_bytes: u64,
-    /// By derivative kind: thumb, preview (images), video and audio (voice).
+    /// By derivative kind: thumb, preview (images), video, audio (voice) and
+    /// anim (animated copies of GIFs).
     pub derivatives: BTreeMap<String, DerivativeStats>,
 }
 
 /// Counts for one kind of derivative.
 #[derive(Debug, Default, Serialize, PartialEq, Eq)]
 pub struct DerivativeStats {
-    /// Finished: `made` plus `original`.
+    /// Finished: `made` plus `original` plus `still`.
     pub done: u64,
     /// A file was written to /data/derived.
     pub made: u64,
     /// Browsers use the blob as it is, so no file was needed.
     pub original: u64,
+    /// GIFs with one frame: nothing to animate (anim only).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub still: u64,
     pub failed: u64,
     pub pending: u64,
     /// Size of the files made.
     pub bytes: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Serialize)]
@@ -110,13 +123,15 @@ pub fn collect(dirs: &Dirs) -> Result<Stats> {
         "SELECT COUNT(*) FROM attachment_source WHERE sha256 IS NOT NULL",
     )?;
     let blobs = n(&conn, "SELECT COUNT(*) FROM blob")?;
-    let mut derivatives: BTreeMap<String, DerivativeStats> = ["thumb", "preview", "video", "audio"]
-        .into_iter()
-        .map(|k| (k.to_owned(), DerivativeStats::default()))
-        .collect();
+    let mut derivatives: BTreeMap<String, DerivativeStats> =
+        ["thumb", "preview", "video", "audio", "anim"]
+            .into_iter()
+            .map(|k| (k.to_owned(), DerivativeStats::default()))
+            .collect();
     let mut stmt = conn.prepare(
-        "SELECT kind, status, path IS NOT NULL, COUNT(*), COALESCE(SUM(bytes), 0)
-         FROM derivative GROUP BY 1, 2, 3",
+        "SELECT kind, status, path IS NOT NULL, COUNT(*), COALESCE(SUM(bytes), 0),
+                COALESCE(action = 'still', 0)
+         FROM derivative GROUP BY 1, 2, 3, 6",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok((
@@ -125,10 +140,11 @@ pub fn collect(dirs: &Dirs) -> Result<Stats> {
             r.get::<_, bool>(2)?,
             r.get::<_, i64>(3)? as u64,
             r.get::<_, i64>(4)? as u64,
+            r.get::<_, bool>(5)?,
         ))
     })?;
     for row in rows {
-        let (kind, status, has_file, count, bytes) = row?;
+        let (kind, status, has_file, count, bytes, still) = row?;
         let d = derivatives.entry(kind).or_default();
         match status.as_str() {
             "done" => {
@@ -136,6 +152,8 @@ pub fn collect(dirs: &Dirs) -> Result<Stats> {
                 if has_file {
                     d.made += count;
                     d.bytes += bytes;
+                } else if still {
+                    d.still += count;
                 } else {
                     d.original += count;
                 }
@@ -143,6 +161,20 @@ pub fn collect(dirs: &Dirs) -> Result<Stats> {
             "failed" => d.failed += count,
             _ => d.pending += count,
         }
+    }
+    drop(stmt);
+    let mut blobs_by_kind: BTreeMap<String, u64> =
+        ["web_image", "image", "video", "voice", "audio", "other"]
+            .into_iter()
+            .map(|k| (k.to_owned(), 0))
+            .collect();
+    let mut stmt = conn.prepare("SELECT media_kind, COUNT(*) FROM blob GROUP BY 1")?;
+    let rows = stmt.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64))
+    })?;
+    for row in rows {
+        let (kind, count) = row?;
+        *blobs_by_kind.entry(kind).or_default() += count;
     }
     drop(stmt);
     let archive = ArchiveStats {
@@ -207,6 +239,8 @@ pub fn collect(dirs: &Dirs) -> Result<Stats> {
         )?,
         blobs,
         blob_bytes: n(&conn, "SELECT COALESCE(SUM(size), 0) FROM blob")?,
+        blobs_by_kind,
+        blobs_typed_by_bytes: n(&conn, "SELECT COUNT(*) FROM blob WHERE typed_by_bytes = 1")?,
         duplicates_skipped: copied.saturating_sub(blobs),
         thumbnails_made: n(
             &conn,
@@ -325,6 +359,7 @@ pub fn render(s: &Stats) -> String {
         ("Unique blobs", thousands(a.blobs)),
         ("  total size", gb(a.blob_bytes)),
         ("  duplicates skipped", thousands(a.duplicates_skipped)),
+        ("  typed by their bytes", thousands(a.blobs_typed_by_bytes)),
         ("Thumbnails made", thousands(a.thumbnails_made)),
         ("  failed", thousands(a.thumbnails_failed)),
         (
@@ -337,6 +372,12 @@ pub fn render(s: &Stats) -> String {
     for (label, v) in files {
         let _ = writeln!(out, "  {label:<42}{v:>12}");
     }
+    let kinds: Vec<String> = a
+        .blobs_by_kind
+        .iter()
+        .map(|(k, n)| format!("{k} {}", thousands(*n)))
+        .collect();
+    let _ = writeln!(out, "  Blobs by kind: {}", kinds.join(", "));
     let _ = writeln!(
         out,
         "  {:<10}{:>10}{:>10}{:>10}{:>10}{:>14}",
@@ -347,7 +388,8 @@ pub fn render(s: &Stats) -> String {
             out,
             "  {kind:<10}{:>10}{:>10}{:>10}{:>10}{:>14}",
             thousands(d.made),
-            thousands(d.original),
+            // For anim, GIFs with one frame (nothing to animate).
+            thousands(d.original + d.still),
             thousands(d.failed),
             thousands(d.pending),
             gb(d.bytes)

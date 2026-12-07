@@ -96,8 +96,9 @@ enum Command {
     Derive {
         #[command(flatten)]
         dirs: DirArgs,
-        /// Work on one kind only: image (HEIC and other previews), video or
-        /// voice (voice messages). Default: voice, then image, then video.
+        /// Work on one kind only: image (HEIC and other previews), video,
+        /// voice (voice messages) or gif (animated copies of animated GIFs).
+        /// Default: voice, then image, then video, then gif.
         #[arg(long, value_enum)]
         kind: Option<DeriveKind>,
         /// Files converted at once. Defaults to the CPUs available, which
@@ -204,6 +205,7 @@ enum DeriveKind {
     Image,
     Video,
     Voice,
+    Gif,
 }
 
 impl DeriveKind {
@@ -213,6 +215,7 @@ impl DeriveKind {
             Self::Image => Kind::Preview,
             Self::Video => Kind::Video,
             Self::Voice => Kind::Audio,
+            Self::Gif => Kind::Anim,
         }
     }
 }
@@ -222,6 +225,7 @@ fn kind_label(kind: &str) -> &str {
     match kind {
         "preview" => "image",
         "audio" => "voice",
+        "anim" => "gif",
         other => other,
     }
 }
@@ -477,6 +481,11 @@ fn print_attachments(summary: &imessage_ap::attachments::Summary) {
         println!("    (retried, decoder fix)  {:>9}", c.thumbnails_retried);
     }
     println!("  conversions queued        {:>9}", c.derivatives_queued);
+    if c.blobs_checked + c.blobs_unreadable > 0 {
+        println!("  untyped files read        {:>9}", c.blobs_checked);
+        println!("    typed by their bytes    {:>9}", c.blobs_typed_by_bytes);
+        println!("    unreadable (retried)    {:>9}", c.blobs_unreadable);
+    }
     println!("  files still to copy       {:>9}", c.files_pending_at_end);
     println!(
         "  thumbnails still to make  {:>9}",
@@ -500,7 +509,7 @@ fn print_derive(summary: &imessage_ap::derive::Summary) {
     println!("  files started             {:>9}", c.files_started);
     println!(
         "  {:<8}{:>9}{:>9}{:>9}{:>9}{:>9}{:>12}{:>9}",
-        "kind", "pending", "retried", "made", "original", "failed", "MB written", "left"
+        "kind", "pending", "retried", "made", "as is", "failed", "MB written", "left"
     );
     for (kind, k) in &c.kinds {
         println!(
@@ -509,7 +518,8 @@ fn print_derive(summary: &imessage_ap::derive::Summary) {
             k.pending_at_start,
             k.retried,
             k.made,
-            k.original,
+            // Originals used as they are, and GIFs with one frame.
+            k.original + k.still,
             k.failed,
             k.bytes_written as f64 / 1e6,
             k.pending_at_end

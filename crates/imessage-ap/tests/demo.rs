@@ -280,14 +280,18 @@ fn check_render_prints_counts_and_guids_only() {
     );
     assert!(fl.play_converted >= 2 && fl.play_original >= 1, "{fl:?}");
     assert!(fl.download_only >= 1 && fl.not_inline >= 1, "{fl:?}");
+    // Both link-preview images are drawn: the one stored with no type was
+    // typed by its bytes at import (decision 0016).
     assert_eq!(
         (
             fl.link_previews.with_image,
             fl.link_previews.no_image_other_files
         ),
-        (1, 1),
+        (2, 0),
         "{fl:?}"
     );
+    // The animated GIF moves; the one-frame GIF keeps its thumbnail.
+    assert_eq!(fl.animated, 1, "{fl:?}");
     assert_eq!(
         (fl.stickers.total, fl.stickers.with_image),
         (1, 1),

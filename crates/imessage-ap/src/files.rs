@@ -32,6 +32,8 @@ pub enum Variant {
     Preview,
     Video,
     Audio,
+    /// The animated copy of an animated GIF (decision 0016).
+    Anim,
     Original,
 }
 
@@ -42,6 +44,7 @@ impl Variant {
             "preview" => Self::Preview,
             "video" => Self::Video,
             "audio" => Self::Audio,
+            "anim" => Self::Anim,
             "original" => Self::Original,
             _ => return None,
         })
@@ -54,6 +57,7 @@ impl Variant {
             Self::Preview => Some("preview"),
             Self::Video => Some("video"),
             Self::Audio => Some("audio"),
+            Self::Anim => Some("anim"),
             Self::Original => None,
         }
     }
@@ -90,11 +94,11 @@ pub fn resolve(
     if !valid_sha256(sha256) {
         return Ok(None);
     }
-    let Some(media) = db
+    let Some((media, byte_type)) = db
         .query_row(
-            "SELECT media_kind FROM blob WHERE sha256 = ?1",
+            "SELECT media_kind, byte_type FROM blob WHERE sha256 = ?1",
             [sha256],
-            |r| r.get::<_, String>(0),
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
         )
         .optional()?
     else {
@@ -110,7 +114,12 @@ pub fn resolve(
         )
         .optional()?
         .unwrap_or_default();
-    let original = original_type(&media, mime.as_deref(), name.as_deref());
+    let original = original_type(
+        &media,
+        mime.as_deref(),
+        byte_type.as_deref(),
+        name.as_deref(),
+    );
     let blob = || Resolved {
         path: blobs::blob_path(dirs, sha256),
         content_type: original.0.clone(),
@@ -130,6 +139,9 @@ pub fn resolve(
         .optional()?;
     Ok(match row {
         None => None,
+        // A GIF with one frame has no animated copy, and the original is
+        // not served in its place: the thumbnail is what to draw.
+        Some(None) if variant == Variant::Anim => None,
         // Browsers use the original as it is: no copy was made.
         Some(None) => {
             let mut r = blob();
@@ -168,10 +180,22 @@ pub fn resolve(
 
 /// The content type an original is sent with, and whether the page may
 /// show it. Only images, video and audio of known types are shown; every
-/// other file, an HTML or SVG file included, is only downloaded.
-fn original_type(media: &str, mime: Option<&str>, name: Option<&str>) -> (String, bool) {
+/// other file, an HTML or SVG file included, is only downloaded. The
+/// record's type comes first, then the type the bytes show for a file
+/// typed by them (decision 0016), then the file name's extension.
+fn original_type(
+    media: &str,
+    mime: Option<&str>,
+    byte_type: Option<&str>,
+    name: Option<&str>,
+) -> (String, bool) {
     if let Some(m) = mime.filter(|m| inline_mime(Some(m))) {
         return (m.to_ascii_lowercase(), true);
+    }
+    if media != "other"
+        && let Some(t) = byte_type.filter(|t| inline_mime(Some(t)))
+    {
+        return (t.to_owned(), true);
     }
     if matches!(media, "web_image" | "image" | "video" | "audio") {
         let ext = name
@@ -298,23 +322,38 @@ mod tests {
     #[test]
     fn only_media_are_shown_inline() {
         assert_eq!(
-            original_type("web_image", Some("image/jpeg"), None),
+            original_type("web_image", Some("image/jpeg"), None, None),
             ("image/jpeg".into(), true)
         );
         assert_eq!(
-            original_type("other", Some("text/html"), Some("page.html")),
+            original_type("other", Some("text/html"), None, Some("page.html")),
             ("application/octet-stream".into(), false)
         );
         assert_eq!(
-            original_type("other", Some("image/svg+xml"), Some("x.svg")),
+            original_type("other", Some("image/svg+xml"), None, Some("x.svg")),
             ("application/octet-stream".into(), false)
         );
         assert_eq!(
-            original_type("video", None, Some("clip.MOV")),
+            original_type("video", None, None, Some("clip.MOV")),
             ("video/quicktime".into(), true)
         );
         assert_eq!(
-            original_type("other", Some("application/pdf"), Some("a.pdf")),
+            original_type("other", Some("application/pdf"), None, Some("a.pdf")),
+            ("application/octet-stream".into(), false)
+        );
+        // A link-preview image stored with no type: its bytes name it.
+        assert_eq!(
+            original_type(
+                "web_image",
+                Some("application/octet-stream"),
+                Some("image/png"),
+                Some("x.pluginPayloadAttachment")
+            ),
+            ("image/png".into(), true)
+        );
+        // The bytes never make a file the record calls other inline.
+        assert_eq!(
+            original_type("other", None, Some("image/png"), Some("x.bin")),
             ("application/octet-stream".into(), false)
         );
     }

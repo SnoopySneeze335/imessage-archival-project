@@ -10,6 +10,7 @@
 //! | `preview` | JPEG, PNG, GIF, WebP, BMP, AVIF bytes | | WebP, ≤ 2048 px |
 //! | `video` | MP4/QuickTime with H.264 (8-bit 4:2:0) and AAC, MP3 or no audio | other audio, or a patched `chnl` box: copy video, audio to AAC | H.264 ≤ 1920 px, CRF 23, HDR tone-mapped |
 //! | `audio` | MP4 or MP3 with AAC or MP3 | AAC in CAF: copy into M4A | AAC 64 kbit/s M4A |
+//! | `anim` | (a GIF with one frame: `still`, nothing made) | | animated WebP, ≤ 480 px |
 //!
 //! "Browsers can use it" means current Safari, Chrome, Edge and Firefox on
 //! any system, without relying on hardware decoding. HEVC is therefore
@@ -38,6 +39,11 @@ pub const VIDEO_CRF: u32 = 23;
 pub const VIDEO_PRESET: &str = "veryfast";
 pub const VIDEO_AUDIO_BITRATE: &str = "128k";
 pub const VOICE_BITRATE: &str = "64k";
+/// Animated copies of GIFs (decision 0016): longest side and WebP quality.
+pub const ANIM_MAX: u32 = 480;
+pub const ANIM_QUALITY: u32 = 75;
+/// A GIF has many frames to decode and encode: it may take this long.
+const ANIM_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// A video conversion may take this many times the video's length, on top of
 /// [`TOOL_TIMEOUT`], before it is killed and recorded as failed.
@@ -53,6 +59,9 @@ pub enum Action {
     Remux,
     /// Re-encoded.
     Transcode,
+    /// A GIF with a single frame: nothing to animate, so no file is made
+    /// and the thumbnail is all the page needs.
+    Still,
 }
 
 impl Action {
@@ -61,6 +70,7 @@ impl Action {
             Self::Original => "original",
             Self::Remux => "remux",
             Self::Transcode => "transcode",
+            Self::Still => "still",
         }
     }
 }
@@ -73,16 +83,19 @@ pub enum Kind {
     Video,
     /// Voice messages.
     Audio,
+    /// An animated WebP of an animated GIF, drawn inline (decision 0016).
+    Anim,
 }
 
 impl Kind {
-    pub const ALL: [Self; 3] = [Self::Audio, Self::Preview, Self::Video];
+    pub const ALL: [Self; 4] = [Self::Audio, Self::Preview, Self::Video, Self::Anim];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Preview => "preview",
             Self::Video => "video",
             Self::Audio => "audio",
+            Self::Anim => "anim",
         }
     }
 
@@ -96,6 +109,7 @@ impl Kind {
             Self::Preview => "webp",
             Self::Video => "mp4",
             Self::Audio => "m4a",
+            Self::Anim => "webp",
         }
     }
 
@@ -104,6 +118,7 @@ impl Kind {
             Self::Preview => super::PREVIEW_RECIPE,
             Self::Video => super::VIDEO_RECIPE,
             Self::Audio => super::AUDIO_RECIPE,
+            Self::Anim => super::ANIM_RECIPE,
         }
     }
 }
@@ -157,6 +172,11 @@ pub fn plan(kind: Kind, src: &Path, work_dir: &Path) -> Result<Plan, String> {
                 pixels: 0,
             })
         }
+        Kind::Anim => Ok(Plan {
+            action: anim_plan(src)?,
+            duration: 0.0,
+            pixels: 0,
+        }),
     }
 }
 
@@ -168,8 +188,9 @@ pub fn make(kind: Kind, src: &Path, out: &Path, work_dir: &Path) -> Result<Made,
         Kind::Preview => preview(src, out, work_dir)?,
         Kind::Video => video(src, out, work_dir)?,
         Kind::Audio => audio(src, out, work_dir)?,
+        Kind::Anim => anim(src, out)?,
     };
-    if action == Action::Original {
+    if matches!(action, Action::Original | Action::Still) {
         return Ok(Made {
             action,
             bytes: None,
@@ -205,6 +226,44 @@ fn preview(src: &Path, out: &Path, work_dir: &Path) -> Result<Action, String> {
         }
         Err(e) => return Err(e),
     }
+    Ok(Action::Transcode)
+}
+
+/// An animated GIF is copied as an animated WebP. A GIF with one frame, or
+/// a file named a GIF that holds something else, is a still: its
+/// thumbnail is all there is to draw.
+fn anim_plan(src: &Path) -> Result<Action, String> {
+    let mut head = [0u8; 6];
+    let mut file = File::open(src).map_err(|e| format!("opening the file: {e}"))?;
+    let n = read_up_to(&mut file, &mut head).map_err(|e| format!("reading the file: {e}"))?;
+    if !matches!(&head[..n], b"GIF87a" | b"GIF89a") {
+        return Ok(Action::Still);
+    }
+    Ok(if super::gif_frames(src, 2)? >= 2 {
+        Action::Transcode
+    } else {
+        Action::Still
+    })
+}
+
+fn anim(src: &Path, out: &Path) -> Result<Action, String> {
+    if anim_plan(src)? == Action::Still {
+        return Ok(Action::Still);
+    }
+    let size = format!("{ANIM_MAX}x{ANIM_MAX}>");
+    let mut cmd = Command::new("convert");
+    cmd.args(["-limit", "thread", "1"])
+        .args(["-limit", "memory", "512MiB"])
+        .args(["-limit", "map", "1GiB"])
+        // Blobs have no extension: name the format.
+        .arg(format!("gif:{}", src.display()))
+        // Every frame whole, so resizing cannot smear partial frames.
+        .arg("-coalesce")
+        .args(["-resize", &size, "-strip"])
+        .args(["-quality", &ANIM_QUALITY.to_string()])
+        .args(["-define", "webp:method=4"])
+        .arg(format!("webp:{}", out.display()));
+    run_tool(cmd, ANIM_TIMEOUT)?;
     Ok(Action::Transcode)
 }
 

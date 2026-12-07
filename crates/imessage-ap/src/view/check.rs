@@ -93,6 +93,9 @@ pub struct Files {
     pub play_original: usize,
     /// Neither shown nor played: offered for download.
     pub download_only: usize,
+    /// Of `thumb`: drawn moving from an animated copy (animated GIFs,
+    /// decision 0016). Still GIFs keep their thumbnail.
+    pub animated: usize,
     /// Originals the page may not show (documents, unknown types).
     pub not_inline: usize,
     /// Link previews (`balloon:url = with_image + image_missing + no_image`).
@@ -547,6 +550,7 @@ pub fn run(db: &Connection, opts: Options) -> Result<Report> {
                 };
                 fl.with_urls += 1;
                 fl.thumb += usize::from(u.thumb.is_some());
+                fl.animated += usize::from(u.anim.is_some());
                 fl.not_inline += usize::from(!u.inline);
                 match &u.view {
                     Some(v) if *v == u.original => fl.view_original += 1,

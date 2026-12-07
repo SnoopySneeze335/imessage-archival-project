@@ -28,6 +28,9 @@ pub const THUMB_RECIPE: i64 = 1;
 pub const PREVIEW_RECIPE: i64 = 1;
 pub const AUDIO_RECIPE: i64 = 1;
 pub const VIDEO_RECIPE: i64 = 1;
+/// Animated copies of animated GIFs (decision 0016). Migration 6 queues
+/// existing GIFs with this recipe.
+pub const ANIM_RECIPE: i64 = 1;
 
 /// Time one tool call may take before it is killed and recorded as failed.
 pub const TOOL_TIMEOUT: Duration = Duration::from_secs(120);
@@ -96,6 +99,126 @@ impl MediaKind {
             .map(|(_, e)| e.to_ascii_lowercase());
         ext.as_deref().map_or(Self::Other, from_extension)
     }
+
+    /// Whether an attachment record names a GIF (MIME type, UTI or file
+    /// name). Migration 6 queues animated copies by the same rule.
+    pub fn is_gif_record(mime: Option<&str>, uti: Option<&str>, name: Option<&str>) -> bool {
+        mime.is_some_and(|m| m.eq_ignore_ascii_case("image/gif"))
+            || uti.is_some_and(|u| u.eq_ignore_ascii_case("com.compuserve.gif"))
+            || name.is_some_and(|n| n.to_ascii_lowercase().ends_with(".gif"))
+    }
+
+    /// The kind a file is from the type its bytes show ([`sniff`]), for a
+    /// file whose record names no type this version knows.
+    pub fn from_byte_type(t: &str) -> Self {
+        from_mime(t).unwrap_or(Self::Other)
+    }
+}
+
+/// The type a file's first bytes show, as a MIME type, or
+/// `application/octet-stream` when they match none this version knows.
+/// iOS stores some files, link-preview images among them, with no type
+/// (`.pluginPayloadAttachment`); their bytes still say what they are.
+pub fn sniff(src: &Path) -> std::io::Result<&'static str> {
+    let mut head = [0u8; 32];
+    let mut file = std::fs::File::open(src)?;
+    let mut n = 0;
+    while n < head.len() {
+        match file.read(&mut head[n..])? {
+            0 => break,
+            k => n += k,
+        }
+    }
+    Ok(sniff_bytes(&head[..n]))
+}
+
+/// [`sniff`] on bytes already read.
+pub fn sniff_bytes(h: &[u8]) -> &'static str {
+    if h.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return "image/jpeg";
+    }
+    if h.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return "image/png";
+    }
+    if h.starts_with(b"GIF87a") || h.starts_with(b"GIF89a") {
+        return "image/gif";
+    }
+    if h.len() >= 12 && &h[..4] == b"RIFF" && &h[8..12] == b"WEBP" {
+        return "image/webp";
+    }
+    if h.starts_with(b"caff") {
+        return "audio/x-caf";
+    }
+    if h.len() >= 12 && &h[4..8] == b"ftyp" {
+        return match &h[8..12] {
+            b"heic" | b"heix" | b"heim" | b"heis" | b"hevc" | b"hevx" | b"mif1" | b"msf1" => {
+                "image/heic"
+            }
+            b"avif" | b"avis" => "image/avif",
+            b"qt  " => "video/quicktime",
+            b"M4A " | b"M4B " => "audio/mp4",
+            b"isom" | b"iso2" | b"iso4" | b"iso5" | b"iso6" | b"mp41" | b"mp42" | b"M4V "
+            | b"avc1" | b"dash" | b"3gp4" | b"3gp5" | b"3gp6" => "video/mp4",
+            _ => "application/octet-stream",
+        };
+    }
+    "application/octet-stream"
+}
+
+/// Counts a GIF's frames, stopping once `stop_at` are found: 2 tells an
+/// animation from a still. Walks the file's blocks without decoding any
+/// image data. A file that ends early keeps the frames found so far.
+pub fn gif_frames(src: &Path, stop_at: usize) -> Result<usize, String> {
+    let bytes = std::fs::read(src).map_err(|e| format!("reading the file: {e}"))?;
+    gif_frames_in(&bytes, stop_at)
+}
+
+fn gif_frames_in(b: &[u8], stop_at: usize) -> Result<usize, String> {
+    if !(b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a")) || b.len() < 13 {
+        return Err("not a GIF".to_owned());
+    }
+    let table = |flags: u8| {
+        if flags & 0x80 != 0 {
+            3usize << ((flags & 7) + 1)
+        } else {
+            0
+        }
+    };
+    let mut at = 13 + table(b[10]);
+    // Skips a run of data sub-blocks (each a length byte, then that many
+    // bytes, ending with a zero length). Returns the position after it.
+    let skip_blocks = |mut at: usize| -> Option<usize> {
+        loop {
+            let len = usize::from(*b.get(at)?);
+            at += 1;
+            if len == 0 {
+                return Some(at);
+            }
+            at += len;
+        }
+    };
+    let mut frames = 0;
+    while frames < stop_at {
+        match b.get(at) {
+            Some(0x2C) => {
+                // Image descriptor: 9 bytes, a local colour table, the LZW
+                // code size, then the image data.
+                let Some(&flags) = b.get(at + 9) else { break };
+                frames += 1;
+                at += 10 + table(flags) + 1;
+                match skip_blocks(at) {
+                    Some(next) => at = next,
+                    None => break,
+                }
+            }
+            Some(0x21) => match skip_blocks(at + 2) {
+                Some(next) => at = next,
+                None => break,
+            },
+            _ => break,
+        }
+    }
+    Ok(frames)
 }
 
 fn from_mime(m: &str) -> Option<MediaKind> {
@@ -359,6 +482,50 @@ mod tests {
         for k in [WebImage, Image, Video, Voice, Audio, Other] {
             assert_eq!(MediaKind::parse(k.as_str()), k);
         }
+    }
+
+    #[test]
+    fn types_are_read_from_bytes() {
+        assert_eq!(sniff_bytes(b"\xFF\xD8\xFF\xE0rest"), "image/jpeg");
+        assert_eq!(sniff_bytes(b"\x89PNG\r\n\x1a\n...."), "image/png");
+        assert_eq!(sniff_bytes(b"GIF89a.."), "image/gif");
+        assert_eq!(sniff_bytes(b"RIFF\0\0\0\0WEBPVP8 "), "image/webp");
+        assert_eq!(sniff_bytes(b"\0\0\0\x18ftypheic...."), "image/heic");
+        assert_eq!(sniff_bytes(b"\0\0\0\x14ftypqt  ...."), "video/quicktime");
+        assert_eq!(sniff_bytes(b"\0\0\0\x18ftypmp42...."), "video/mp4");
+        assert_eq!(sniff_bytes(b"\0\0\0\x18ftypM4A ...."), "audio/mp4");
+        assert_eq!(sniff_bytes(b"caff\0\x01"), "audio/x-caf");
+        assert_eq!(sniff_bytes(b"%PDF-1.7"), "application/octet-stream");
+        assert_eq!(sniff_bytes(b""), "application/octet-stream");
+        use MediaKind::*;
+        assert_eq!(MediaKind::from_byte_type("image/png"), WebImage);
+        assert_eq!(MediaKind::from_byte_type("image/heic"), Image);
+        assert_eq!(MediaKind::from_byte_type("video/quicktime"), Video);
+        assert_eq!(MediaKind::from_byte_type("audio/x-caf"), Voice);
+        assert_eq!(MediaKind::from_byte_type("application/octet-stream"), Other);
+    }
+
+    /// A GIF with `frames` 1×1 frames, a global colour table and an
+    /// extension block before each frame.
+    fn gif(frames: usize) -> Vec<u8> {
+        let mut b = b"GIF89a\x01\0\x01\0\x80\0\0".to_vec();
+        b.extend_from_slice(&[0, 0, 0, 255, 255, 255]);
+        for _ in 0..frames {
+            b.extend_from_slice(&[0x21, 0xF9, 4, 0, 10, 0, 0, 0]);
+            b.extend_from_slice(&[0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x4C, 0x01, 0]);
+        }
+        b.push(0x3B);
+        b
+    }
+
+    #[test]
+    fn gif_frames_are_counted() {
+        assert_eq!(gif_frames_in(&gif(1), 2).unwrap(), 1);
+        assert_eq!(gif_frames_in(&gif(3), 2).unwrap(), 2);
+        assert_eq!(gif_frames_in(&gif(3), 10).unwrap(), 3);
+        let cut = gif(3);
+        assert_eq!(gif_frames_in(&cut[..cut.len() - 40], 10).unwrap(), 1);
+        assert!(gif_frames_in(b"\x89PNG", 2).is_err());
     }
 
     #[test]
