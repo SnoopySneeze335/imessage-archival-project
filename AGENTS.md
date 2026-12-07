@@ -161,6 +161,9 @@ what they cover; to reverse one, add a new record that supersedes it.
 - [0012](docs/decisions/0012-parts-quotes-threads.md): message parts, reply
   quotes, threads, edit history, unsent parts and how each placeholder and
   empty message is drawn.
+- [0013](docs/decisions/0013-balloons-and-effects.md): link previews and app
+  balloons from stored payloads only, polls, links opened only when tapped,
+  and effects.
 
 ## Dependencies
 

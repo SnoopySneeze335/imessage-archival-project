@@ -11,6 +11,7 @@
 //! Every person, number and address here is invented.
 
 use super::*;
+use crate::plists;
 
 /// Messages in the large conversation.
 pub const LARGE_CHAT_MESSAGES: usize = 25_000;
@@ -30,6 +31,13 @@ const REACTIONS_ONLY_CHAT: i64 = 16;
 const LARGE_CHAT: i64 = 17;
 
 const APP_BALLOON: &str = "com.apple.messages.MSMessageExtensionBalloonPlugin:EXAMPLE001:com.example.fixturegame.MessagesExtension";
+
+const APPLE_CASH: &str = "com.apple.messages.MSMessageExtensionBalloonPlugin:0000000000:com.apple.PassbookUIService.PeerPaymentMessagesExtension";
+const CHECK_IN: &str = "com.apple.messages.MSMessageExtensionBalloonPlugin:0000000000:com.apple.SafetyMonitorApp.SafetyMonitorMessages";
+const POLLS: &str =
+    "com.apple.messages.MSMessageExtensionBalloonPlugin:0000000000:com.apple.messages.Polls";
+const MUSIC_URL: &str = "https://music.example.com/album/ridge-sessions?i=1";
+const PLACE_URL: &str = "https://maps.example.com/?q=Ridge+Loop+Trailhead";
 
 /// A tiny invented PDF (one blank page).
 const PDF: &[u8] = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 72 72]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
@@ -372,6 +380,146 @@ fn kinds_chat(b: &mut Builder) {
     let i = b.push(Some(c), rowan, Some("\u{FFFC}".into()));
     b.s.messages[i].balloon_bundle_id = Some(APP_BALLOON);
 
+    // Link previews by what their stored payload holds. Nothing is fetched.
+    b.label(
+        c,
+        "link_preview:content",
+        "an Apple Music link: song, artist and album",
+    );
+    let i = b.push(Some(c), rowan, Some(MUSIC_URL.into()));
+    b.s.messages[i].balloon_bundle_id = Some(URL_BALLOON);
+    b.s.messages[i].payload_data = Some(plists::rich_link(
+        MUSIC_URL,
+        "Switchback Song",
+        "specialization",
+        &[
+            ("name", "Switchback Song".into()),
+            ("artist", "The Example Trio".into()),
+            ("album", "Ridge Sessions".into()),
+        ],
+    ));
+
+    b.label(c, "link_preview:content", "a place shared from Maps");
+    let i = b.push(Some(c), me, Some(PLACE_URL.into()));
+    b.s.messages[i].balloon_bundle_id = Some(URL_BALLOON);
+    b.s.messages[i].payload_data = Some(plists::rich_link(
+        PLACE_URL,
+        "Ridge Loop Trailhead",
+        "specialization2",
+        &[
+            ("name", "Ridge Loop Trailhead".into()),
+            ("address", "1 Example Road, Sample Valley".into()),
+            (
+                "addressComponents",
+                plists::dict(&[("_city", "Sample Valley".into())]),
+            ),
+        ],
+    ));
+
+    b.label(
+        c,
+        "link_preview:url_only",
+        "a link whose preview was never saved: the URL alone",
+    );
+    let i = b.push(
+        Some(c),
+        rowan,
+        Some("https://maps.example.net/trailhead".into()),
+    );
+    b.s.messages[i].balloon_bundle_id = Some(URL_BALLOON);
+
+    b.label(
+        c,
+        "problem:balloon_unreadable",
+        "a link preview whose stored payload cannot be read",
+    );
+    let i = b.push(
+        Some(c),
+        rowan,
+        Some("https://trails.example.org/broken".into()),
+    );
+    b.s.messages[i].balloon_bundle_id = Some(URL_BALLOON);
+    b.s.messages[i].payload_data = Some(b"bplist00 damaged on purpose".to_vec());
+
+    // App balloons by what their payload holds.
+    b.label(c, "app:content", "a game's balloon with its caption");
+    let i = b.push(Some(c), rowan, Some("\u{FFFC}".into()));
+    b.s.messages[i].balloon_bundle_id = Some(APP_BALLOON);
+    b.s.messages[i].payload_data = Some(plists::app_balloon(
+        "Fixture Chess",
+        "?game=chess&move=12",
+        &[("caption", "Your move"), ("subcaption", "Move 12")],
+        None,
+    ));
+
+    b.label(c, "app:content", "Apple Cash: money sent");
+    let i = b.push(Some(c), me, Some("\u{FFFC}".into()));
+    b.s.messages[i].balloon_bundle_id = Some(APPLE_CASH);
+    b.s.messages[i].payload_data = Some(plists::app_balloon(
+        "Apple Cash",
+        "?amount=12.00&currency=USD",
+        &[],
+        Some("$12 sent"),
+    ));
+
+    b.label(c, "app:content", "Check In: expected home at a time");
+    let i = b.push(Some(c), rowan, Some("\u{FFFC}".into()));
+    b.s.messages[i].balloon_bundle_id = Some(CHECK_IN);
+    let home = b.now + 2 * 3600;
+    b.s.messages[i].payload_data = Some(plists::app_balloon(
+        "Check In",
+        &format!("?estimatedEndTime={home}.0"),
+        &[("caption", "Check In")],
+        None,
+    ));
+
+    b.label(c, "app:poll", "a poll with three options and two votes");
+    let poll = b.push(Some(c), me, Some("\u{FFFC}".into()));
+    let poll_guid = b.s.messages[poll].guid.clone();
+    b.s.messages[poll].balloon_bundle_id = Some(POLLS);
+    let option = |id: &str, text: &str| serde_json::json!({"optionIdentifier": id, "creatorHandle": "me", "text": text});
+    b.s.messages[poll].payload_data = Some(plists::poll_payload(&serde_json::json!({
+        "item": {"orderedPollOptions": [
+            option("OPT-1", "Saturday"),
+            option("OPT-2", "Sunday"),
+            option("OPT-3", "Next weekend"),
+        ]}
+    })));
+    for (who, voter, choice) in [(rowan, "rowan", "OPT-1"), (me, "me", "OPT-1")] {
+        let v = b.push(
+            Some(c),
+            who,
+            Some(format!(
+                "Voted for “{}”",
+                if choice == "OPT-1" {
+                    "Saturday"
+                } else {
+                    "Sunday"
+                }
+            )),
+        );
+        let m = &mut b.s.messages[v];
+        m.associated_message_guid = Some(poll_guid.clone());
+        m.associated_message_type = 4000;
+        m.balloon_bundle_id = Some(POLLS);
+        m.payload_data = Some(plists::poll_payload(&serde_json::json!({
+            "item": {"votes": [{"participantHandle": voter, "voteOptionIdentifier": choice}]}
+        })));
+    }
+
+    b.label(
+        c,
+        "app:no_content",
+        "handwriting: a labelled card (the drawing is not shown in v1)",
+    );
+    let i = b.push(Some(c), rowan, Some("\u{FFFC}".into()));
+    b.s.messages[i].balloon_bundle_id = Some("com.apple.Handwriting.HandwritingProvider");
+    b.s.messages[i].payload_data = Some(b"invented handwriting strokes".to_vec());
+
+    b.label(c, "app:no_content", "Digital Touch: a labelled card");
+    let i = b.push(Some(c), me, Some("\u{FFFC}".into()));
+    b.s.messages[i].balloon_bundle_id = Some("com.apple.DigitalTouchBalloonProvider");
+
     b.label(c, "poll_vote", "a vote in a poll");
     let i = b.push(Some(c), rowan, Some("Voted for “Saturday”".into()));
     b.s.messages[i].associated_message_guid = Some(format!("p:0/{first}"));
@@ -506,6 +654,45 @@ fn kinds_chat(b: &mut Builder) {
     b.label(c, "effect:screen", "sent with confetti");
     let i = b.push(Some(c), rowan, Some("Happy birthday!".into()));
     b.s.messages[i].expressive_send_style_id = Some("com.apple.messages.effect.CKConfettiEffect");
+
+    for (feature, id, what, text) in [
+        ("effect:bubble", "impact", "slam", "We made it to the top"),
+        ("effect:bubble", "loud", "loud", "BRING SNACKS"),
+        (
+            "effect:bubble",
+            "gentle",
+            "gentle",
+            "quiet, the deer are out",
+        ),
+    ] {
+        b.label(c, feature, &format!("sent with {what}"));
+        let i = b.push(Some(c), me, Some(text.into()));
+        b.s.messages[i].expressive_send_style_id = Some(match id {
+            "impact" => "com.apple.MobileSMS.expressivesend.impact",
+            "loud" => "com.apple.MobileSMS.expressivesend.loud",
+            _ => "com.apple.MobileSMS.expressivesend.gentle",
+        });
+    }
+    for (effect, what) in [
+        (
+            "com.apple.messages.effect.CKHappyBirthdayEffect",
+            "balloons",
+        ),
+        ("com.apple.messages.effect.CKFireworksEffect", "fireworks"),
+        ("com.apple.messages.effect.CKLasersEffect", "lasers"),
+        ("com.apple.messages.effect.CKHeartEffect", "heart"),
+        ("com.apple.messages.effect.CKSparklesEffect", "sparkles"),
+        ("com.apple.messages.effect.CKEchoEffect", "echo"),
+        ("com.apple.messages.effect.CKSpotlightEffect", "spotlight"),
+        (
+            "com.apple.messages.effect.CKShootingStarEffect",
+            "shooting star",
+        ),
+    ] {
+        b.label(c, "effect:screen", &format!("sent with {what}"));
+        let i = b.push(Some(c), rowan, Some(format!("This one has {what}")));
+        b.s.messages[i].expressive_send_style_id = Some(effect);
+    }
 
     b.label(c, "service:sms", "sent as a text message (green)");
     let i = b.push(Some(c), me, Some("No signal for iMessage up here".into()));
@@ -724,6 +911,36 @@ fn kinds_group(b: &mut Builder) {
     b.react(c, avery, &t, Tapback::Loved, false);
     b.react(c, bram, &t, Tapback::Liked, false);
     b.react(c, me, &t, Tapback::Emoji, false);
+
+    // Badge colours: blue when one of the reactions is mine, gray otherwise,
+    // whoever sent the message.
+    b.label(
+        c,
+        "reaction:loved",
+        "Avery loved Bram's message: a gray badge",
+    );
+    let t = b.say(c, bram, "Only Avery reacted to this one");
+    b.react(c, avery, &t, Tapback::Loved, false);
+
+    b.label(c, "reaction:liked", "I liked Bram's message: a blue badge");
+    let t = b.say(c, bram, "Only I reacted to this one");
+    b.react(c, me, &t, Tapback::Liked, false);
+
+    b.label(
+        c,
+        "reaction:laughed",
+        "Rowan laughed at my message: a gray badge",
+    );
+    let t = b.say(c, me, "Only Rowan reacted to mine");
+    b.react(c, rowan, &t, Tapback::Laughed, false);
+
+    b.label(
+        c,
+        "problem:reaction_sender_mismatch",
+        "a reaction not from me with no sender: gray, from Someone",
+    );
+    let t = b.say(c, cleo, "A reaction with no sender");
+    b.react(c, From::H(0), &t, Tapback::Emphasized, false);
 
     b.label(c, "reply", "a reply in a group");
     b.reply(c, bram, &q, "Hi Rowan");

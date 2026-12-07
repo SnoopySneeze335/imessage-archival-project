@@ -7,6 +7,8 @@
 //!   parts and `rp` unsent parts.
 //! - `payload_data` of a link preview: an `NSKeyedArchiver` archive whose root
 //!   holds `richLinkMetadata` (an `LPLinkMetadata`).
+//! - `payload_data` of app balloons, polls and votes: [`keyed_archive`] of
+//!   the dictionary each app writes.
 
 use plist::{Dictionary, Uid, Value};
 
@@ -122,4 +124,127 @@ pub fn link_preview(url: &str, title: &str, summary: &str, site_name: &str) -> V
     root.insert("$top".into(), top.into());
     root.insert("$version".into(), 100_000u64.into());
     binary(root.into())
+}
+
+/// An `NSURL` inside a [`keyed_archive`] tree.
+pub fn nsurl(url: &str) -> Value {
+    let mut d = Dictionary::new();
+    d.insert("$nsurl".into(), url.into());
+    d.into()
+}
+
+/// An `NSKeyedArchiver` archive of `root`. Every dictionary, string and
+/// number becomes an object referenced by UID, as the archiver writes them;
+/// a dictionary made by [`nsurl`] becomes an `NSURL` (`NS.base`,
+/// `NS.relative`).
+pub fn keyed_archive(root: Value) -> Vec<u8> {
+    fn add(objects: &mut Vec<Value>, v: Value) -> u64 {
+        let i = objects.len() as u64;
+        objects.push(Value::Boolean(false)); // reserved
+        let obj = match v {
+            Value::Dictionary(d) => {
+                let mut out = Dictionary::new();
+                if let Some(Value::String(u)) = d.get("$nsurl") {
+                    out.insert("NS.base".into(), uid(0));
+                    let r = add(objects, u.clone().into());
+                    out.insert("NS.relative".into(), uid(r));
+                } else {
+                    for (k, val) in d {
+                        let r = add(objects, val);
+                        out.insert(k, uid(r));
+                    }
+                }
+                Value::Dictionary(out)
+            }
+            Value::Array(items) => {
+                let uids = items.into_iter().map(|x| uid(add(objects, x))).collect();
+                let mut out = Dictionary::new();
+                out.insert("NS.objects".into(), Value::Array(uids));
+                Value::Dictionary(out)
+            }
+            other => other,
+        };
+        objects[i as usize] = obj;
+        i
+    }
+    let mut objects = vec![Value::from("$null")];
+    let r = add(&mut objects, root);
+    let mut top = Dictionary::new();
+    top.insert("root".into(), uid(r));
+    let mut archive = Dictionary::new();
+    archive.insert("$archiver".into(), "NSKeyedArchiver".into());
+    archive.insert("$objects".into(), Value::Array(objects));
+    archive.insert("$top".into(), top.into());
+    archive.insert("$version".into(), 100_000u64.into());
+    binary(archive.into())
+}
+
+/// A dictionary from string pairs, for [`keyed_archive`] trees.
+pub fn dict(pairs: &[(&str, Value)]) -> Value {
+    let mut d = Dictionary::new();
+    for (k, v) in pairs {
+        d.insert((*k).into(), v.clone());
+    }
+    d.into()
+}
+
+/// An iMessage app balloon's payload: the app's name, its URL and the
+/// captions in `userInfo`, as `MSMessage` archives them.
+pub fn app_balloon(
+    app_name: &str,
+    url: &str,
+    user_info: &[(&str, &str)],
+    ldtext: Option<&str>,
+) -> Vec<u8> {
+    let info: Vec<(&str, Value)> = user_info
+        .iter()
+        .map(|(k, v)| (*k, Value::from(*v)))
+        .collect();
+    let mut pairs = vec![
+        ("an", Value::from(app_name)),
+        ("URL", nsurl(url)),
+        ("userInfo", dict(&info)),
+    ];
+    if let Some(t) = ldtext {
+        pairs.push(("ldtext", t.into()));
+    }
+    keyed_archive(dict(&pairs))
+}
+
+/// A poll's payload (or a vote's): its JSON in a `data:,` URL, base64url.
+pub fn poll_payload(json: &serde_json::Value) -> Vec<u8> {
+    let url = format!("data:,{}", base64_url(json.to_string().as_bytes()));
+    keyed_archive(dict(&[("URL", nsurl(&url))]))
+}
+
+/// A link preview of Apple Music or Maps: `richLinkMetadata` with a nested
+/// dictionary (`specialization`, as iOS writes it, flattened).
+pub fn rich_link(url: &str, title: &str, nested_key: &str, nested: &[(&str, Value)]) -> Vec<u8> {
+    keyed_archive(dict(&[(
+        "richLinkMetadata",
+        dict(&[
+            ("URL", nsurl(url)),
+            ("originalURL", nsurl(url)),
+            ("title", title.into()),
+            (nested_key, dict(nested)),
+        ]),
+    )]))
+}
+
+fn base64_url(bytes: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        for k in 0..4 {
+            if k <= c.len() {
+                out.push(A[((n >> (18 - 6 * k)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }

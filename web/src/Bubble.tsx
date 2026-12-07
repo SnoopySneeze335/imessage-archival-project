@@ -1,12 +1,15 @@
 // One timeline item. A message is drawn as its parts, each its own bubble
 // in iOS's order, with reactions on the part they name, the quoted original
 // above a reply, and "Edited", "N replies" and other notes below.
-// Attachments are labelled chips until 4c draws them; link previews and app
-// balloons get their cards in 4b-2.
-import { type ReactNode, useState } from "react";
+// Attachments are labelled chips until 4c draws them. Link previews and app
+// balloons are cards (Balloon.tsx); effects are in Effects.tsx.
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { Attachment, Body, EmptyReason, Part, Placed, Quote, Reaction } from "./api";
 import { eventText, exactTime, formatAddress, mediaName, senderName } from "./format";
 import { Paperclip, Person } from "./icons";
+import { BalloonCard } from "./Balloon";
+import { EffectNote, isBubbleEffect } from "./Effects";
 
 const FILE_NOTES: Partial<Record<Attachment["state"], string>> = {
   missing: "not in the backup",
@@ -62,20 +65,108 @@ function Chip({ label, note }: { label: string; note?: string | undefined }) {
   );
 }
 
-/** Tapback badges on a bubble's corner; tapping lists who reacted. */
-function Reactions({ reactions }: { reactions: Reaction[] }) {
+/** Where the open reaction list sits: fixed to the viewport, beside its badge. */
+type ListPos = { top: number; left: number };
+
+const GAP = 6;
+const MARGIN = 8;
+
+/**
+ * Tapback badges on a bubble's corner; tapping lists who reacted.
+ *
+ * The badge is blue when one of the reactions is yours and gray otherwise,
+ * whoever sent the message, as in Messages. The list is drawn into
+ * `document.body` with fixed positioning: each row of the virtualized
+ * transcript is moved with a transform, which makes it its own stacking
+ * context, so nothing drawn inside a row can sit above the rows after it.
+ * It follows the badge as the transcript scrolls, and closes on a tap
+ * outside, Escape, or once the badge leaves the screen.
+ */
+function Reactions({ reactions, side }: { reactions: Reaction[]; side: "me" | "them" }) {
   const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<ListPos | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLUListElement>(null);
   const shown: string[] = [];
   for (const r of reactions) {
     const g = glyph(r);
     if (!shown.includes(g)) shown.push(g);
   }
+  const mine = reactions.some((r) => r.from_me);
+
+  // Placed beside the badge, and placed again whenever anything scrolls or
+  // the window resizes: the virtualized transcript moves its own scroll
+  // position as rows are measured, so the list follows the badge rather
+  // than closing. It closes once the badge is unmounted or off screen.
+  useLayoutEffect(() => {
+    if (!open) {
+      setPos(null);
+      return;
+    }
+    let frame = 0;
+    const place = () => {
+      frame = 0;
+      const btn = button.current;
+      const ul = list.current;
+      if (!btn || !ul) return;
+      const b = btn.getBoundingClientRect();
+      const vw = document.documentElement.clientWidth;
+      const vh = window.innerHeight;
+      if (!btn.isConnected || b.bottom < 0 || b.top > vh || b.right < 0 || b.left > vw) {
+        setOpen(false);
+        return;
+      }
+      const w = ul.offsetWidth;
+      const h = ul.offsetHeight;
+      // Below the badge, or above it when there is no room below.
+      let top = b.bottom + GAP;
+      if (top + h > vh - MARGIN && b.top - GAP - h >= MARGIN) top = b.top - GAP - h;
+      // Toward the middle of the transcript, never off either edge.
+      let left = side === "them" ? b.left : b.right - w;
+      left = Math.max(MARGIN, Math.min(left, vw - w - MARGIN));
+      setPos((p) => (p && p.top === top && p.left === left ? p : { top, left }));
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(place);
+    };
+    place();
+    // Capture catches the transcript's own scrolling, not only the page's.
+    window.addEventListener("scroll", schedule, true);
+    window.addEventListener("resize", schedule);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", schedule, true);
+      window.removeEventListener("resize", schedule);
+    };
+  }, [open, side]);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    const onPointer = (e: PointerEvent) => {
+      const t = e.target as Node | null;
+      if (t && (button.current?.contains(t) || list.current?.contains(t))) return;
+      close();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    document.addEventListener("pointerdown", onPointer, true);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer, true);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
   return (
     <span className="reactions-wrap">
       <button
+        ref={button}
         type="button"
-        className="reactions"
+        className={`reactions ${mine ? "mine" : "others"}`}
         data-testid="reactions"
+        data-mine={mine}
         aria-expanded={open}
         aria-label={`${reactions.length} reaction${reactions.length === 1 ? "" : "s"}`}
         onClick={(e) => {
@@ -90,16 +181,25 @@ function Reactions({ reactions }: { reactions: Reaction[] }) {
         ))}
         {reactions.length > 1 && <span className="count">{reactions.length}</span>}
       </button>
-      {open && (
-        <ul className="reaction-list" data-testid="reaction-list">
-          {reactions.map((r, i) => (
-            <li key={i}>
-              <span className="tapback">{glyph(r)}</span> {who(r)}
-              <span className="muted"> · {TAPBACK_NAMES[r.kind] ?? r.kind}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+      {open &&
+        createPortal(
+          <ul
+            ref={list}
+            className="reaction-list"
+            data-testid="reaction-list"
+            aria-label="Reactions"
+            style={pos ? { top: pos.top, left: pos.left } : { top: 0, left: 0, visibility: "hidden" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {reactions.map((r, i) => (
+              <li key={i}>
+                <span className="tapback">{glyph(r)}</span> {who(r)}
+                <span className="muted"> · {TAPBACK_NAMES[r.kind] ?? r.kind}</span>
+              </li>
+            ))}
+          </ul>,
+          document.body,
+        )}
     </span>
   );
 }
@@ -171,6 +271,14 @@ function partContent(b: MessageBody, part: Part, first: boolean) {
         </>
       );
     case "balloon":
+      if (b.card) {
+        return (
+          <>
+            {subject}
+            <BalloonCard card={b.card} text={b.text} />
+          </>
+        );
+      }
       return (
         <>
           {subject}
@@ -222,6 +330,9 @@ interface Props {
 
 export function Bubble({ item, group, revealed, onReveal, onThread, plain = false }: Props) {
   const [showHistory, setShowHistory] = useState(false);
+  // Replays of a bubble effect, and whether invisible ink was tapped open.
+  const [replay, setReplay] = useState(0);
+  const [inkShown, setInkShown] = useState(false);
   const b = item.body;
   if (b.kind === "event") {
     return (
@@ -242,14 +353,19 @@ export function Bubble({ item, group, revealed, onReveal, onThread, plain = fals
   const time = exactTime(item.sent_at);
   const color = bubbleColor(item);
   // Each drawn part: its number and content. Hidden parts keep their number.
-  const bubbles: { n: number; content: ReactNode; emoji: boolean }[] = [];
+  const bubbles: { n: number; content: ReactNode; emoji: boolean; card?: boolean }[] = [];
   if (b.kind === "unknown") {
     bubbles.push({ n: 0, content: <span className="unsupported">Unsupported message</span>, emoji: false });
   } else {
     const emoji = item.features.includes("emoji_only");
     b.parts.forEach((p, n) => {
       if (p.kind === "hidden") return;
-      bubbles.push({ n, content: partContent(b, p, bubbles.length === 0), emoji: emoji && p.kind === "text" });
+      bubbles.push({
+        n,
+        content: partContent(b, p, bubbles.length === 0),
+        emoji: emoji && p.kind === "text",
+        card: p.kind === "balloon" && b.card !== null,
+      });
     });
     if (bubbles.length === 0) {
       bubbles.push({
@@ -315,6 +431,19 @@ export function Bubble({ item, group, revealed, onReveal, onThread, plain = fals
       </span>,
     );
   }
+  const fx = item.effect_name;
+  if (item.effect) {
+    notes.push(
+      <EffectNote
+        key="effect"
+        name={fx ?? "other"}
+        text={b.kind === "message" ? b.text : null}
+        onReplayBubble={() => setReplay((r) => r + 1)}
+      />,
+    );
+  }
+  const bubbleFx = isBubbleEffect(fx) ? ` fx-b-${fx}${replay > 0 ? ` fx-play-${fx}` : ""}` : "";
+  const ink = fx === "invisible_ink" && !inkShown;
   if (item.thread_replies > 0 && onThread) {
     notes.push(
       <button
@@ -347,13 +476,23 @@ export function Bubble({ item, group, revealed, onReveal, onThread, plain = fals
           const tail = item.run_end && !x.emoji && i === bubbles.length - 1;
           return (
             <div key={x.n} className={`part${reactions ? " reacted" : ""}`}>
-              {reactions && <Reactions reactions={reactions} />}
+              {reactions && <Reactions reactions={reactions} side={side} />}
               <div
-                className={`bubble ${x.emoji ? "emoji" : color}${tail ? " tail" : ""}`}
+                key={replay}
+                className={`bubble ${x.emoji ? "emoji" : x.card ? "card-bubble" : color}${tail && !x.card ? " tail" : ""}${bubbleFx}${ink ? " ink" : ""}`}
                 title={time}
-                onClick={onReveal}
+                onClick={(e) => {
+                  if (ink) {
+                    e.stopPropagation();
+                    setInkShown(true);
+                    return;
+                  }
+                  onReveal();
+                }}
                 data-testid="bubble"
                 data-part={x.n}
+                data-ink={ink || undefined}
+                aria-label={ink ? "Invisible ink: tap to reveal" : undefined}
               >
                 {x.content}
               </div>

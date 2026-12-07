@@ -6,7 +6,7 @@ completes them.
 
 ## Next up
 
-1. **Milestone 4: Viewer**: 4b-1 in review; then 4b-2, 4c, 4d.
+1. **Milestone 4: Viewer**: 4b-2 in review; then 4c, 4d.
 2. **Milestone 5: Search**.
 
 ## 1. Foundation
@@ -105,14 +105,16 @@ the demo archive of invented data; real-data checks are counts only
 - [x] Edits: "Edited" opens earlier versions; parts unsent while the rest stayed; unsent and recovered placeholders; system events
 - [x] `file:no_record` placeholder; each `problem:empty:*` reason drawn as a bubble with a note (decision 0012)
 - [x] `view::PENDING` 4b-1 entries built (`parts`, `edit_history`, `reply:quote`), with demo examples; new sums for replies, edits and reactions per part
-- [ ] Check: `check-render --json` on the real archive: every sum holds, `reply:quote` 68,785 ([notes](reference/README.md#4b-1-what-the-next-run-should-show))
+- [x] Check: `check-render --json` on the real archive: every sum holds, `reply:quote` 68,785; 15,910 of 15,921 reactions on the part they name (2026-12-06; [notes](reference/README.md#4b-1-2026-12-06))
 
-**4b-2: link previews, app balloons, effects**
+**4b-2: link previews, app balloons, effects** ([decision 0013](decisions/0013-balloons-and-effects.md))
 
-- [ ] Link previews from stored `payload_data` only (title, summary, site; opens in a new tab with `rel="noopener noreferrer"`)
-- [ ] App balloons: generic card; Apple Pay, Check In, Find My, polls with tallies; handwriting and Digital Touch as labelled cards (drawing them is out of scope for v1)
-- [ ] Bubble and screen effects, drawn locally
-- [ ] `view::PENDING` 4b-2 entries built, with demo examples
+- [x] Link previews from stored `payload_data` only (title, summary, site; Apple Music, App Store, Maps and shared-document previews; opens in a new tab with `rel="noopener noreferrer"`); a preview with nothing stored shows its URL
+- [x] App balloons: generic card; Apple Pay, Check In, Find My, polls with tallies; handwriting and Digital Touch as labelled cards (drawing them is out of scope for v1)
+- [x] Bubble and screen effects, drawn locally: Replay, invisible ink tapped open, nothing with "reduce motion"
+- [x] `view::PENDING` 4b-2 entries built, with demo examples; check-render counts balloons by kind and how their payload was read, and effects by name
+- [x] 4b-1 review fixes: the reaction list is drawn above every message (Playwright checks it is topmost); a tapback badge is blue only when one of its reactions is yours; check-render counts reactions by side and any whose "from me" disagrees with their sender
+- [ ] Check: `check-render --json` on the real archive: every sum holds, `reaction_badges.sender_mismatch` 0 ([notes](reference/README.md#4b-2-what-the-next-run-should-show))
 
 **4c: attachments**
 

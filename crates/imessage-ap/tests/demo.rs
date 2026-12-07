@@ -210,6 +210,60 @@ fn check_render_prints_counts_and_guids_only() {
     assert_eq!((rx.target_missing.adds, rx.target_missing.removals), (1, 1));
     assert_eq!(report.problems["problem:reaction_target_missing"].count, 2);
 
+    // Badge colours: the group chat has a badge of each side, and one
+    // reaction stored with no sender that is not from me.
+    let rb = &report.details.reaction_badges;
+    assert!(
+        rb.mine_on_mine + rb.theirs_on_mine >= 2
+            && rb.mine_on_theirs >= 1
+            && rb.theirs_on_theirs >= 2,
+        "{rb:?}"
+    );
+    assert!(rb.blue >= 1 && rb.gray >= 2, "{rb:?}");
+    assert_eq!((rb.sender_mismatch, rb.sender_mismatch_rows), (1, 1));
+    assert_eq!(report.problems["problem:reaction_sender_mismatch"].count, 1);
+
+    // Link previews and app balloons, by what their payload gave.
+    let bl = &report.details.balloons;
+    for kind in ["link", "music", "place"] {
+        assert!(
+            bl.url.by_kind.get(kind).copied().unwrap_or(0) >= 1,
+            "url {kind}"
+        );
+    }
+    for kind in [
+        "app",
+        "apple_pay",
+        "check_in",
+        "poll",
+        "handwriting",
+        "digital_touch",
+    ] {
+        assert!(
+            bl.app.by_kind.get(kind).copied().unwrap_or(0) >= 1,
+            "app {kind}"
+        );
+    }
+    assert!(
+        bl.url.no_payload >= 1 && bl.url.unreadable == 1 && bl.app.opaque == 2,
+        "{bl:?}"
+    );
+    assert_eq!(
+        (
+            bl.polls.polls,
+            bl.polls.options,
+            bl.polls.vote_messages,
+            bl.polls.votes
+        ),
+        (1, 3, 2, 2)
+    );
+    assert_eq!(report.problems["problem:balloon_unreadable"].count, 1);
+    // Every named effect has an example.
+    let fx = &report.details.effects;
+    assert_eq!(fx.bubble.len(), 4, "{fx:?}");
+    assert_eq!(fx.screen.len(), 9, "{fx:?}");
+    assert!(!fx.bubble.contains_key("other") && !fx.screen.contains_key("other"));
+
     // Every total equals the sum of its parts, and the table says so.
     let differs: Vec<_> = report.sums.iter().filter(|s| !s.holds).collect();
     assert!(differs.is_empty(), "{differs:#?}");

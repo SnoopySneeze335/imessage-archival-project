@@ -296,3 +296,52 @@ the same: 371,159 = 355,107 + 16,052, 0 render errors, 306
   `message_edit` rows, so `versions` should be at most 3,029.
 - `unsent_part`, `parts` and `thread` are counted for the first time.
 
+
+### 4b-1 (2026-12-06)
+
+Run with the 4b-1 image (PR #13). Every 4a-2 count stayed the same:
+371,159 messages = 355,107 items + 16,052 reactions, 883 conversations, 0
+render errors, 37 `problem:empty` (all `blank_text`), 19 `file:no_record`,
+7 `recovered`. The 4b-1 sums all add up from the shared counts:
+
+- **Replies.** 73,219 with `reply_to_guid` = 69,091 on items + 4,128 on
+  reactions + 0 self references. `reply` 69,091 = `reply:quote` 68,785 + 306
+  with a missing original (57 distinct, 9 also reacted to), and
+  `replies.quoted` is 68,785, as predicted.
+- **Edits.** `edited` 1,500 = 1,490 `with_history` + 10 `without_history`;
+  `edit_history` 1,490. `versions` is 3,029, exactly the baseline's
+  `message_edit` rows, so every history row lands on a drawn item.
+- **Parts.** 3,344 items have more than one part. `reactions_drawn` 15,921
+  (the standing reactions) = 15,910 in range + 11 out of range. The 11 are
+  drawn on the last part; so few means the part numbering rebuilt from the
+  stored text matches iOS's.
+- **First counts.** `thread` 17,670 originals with replies; `unsent_part` 9,
+  matching `edits.unsent_part_items`.
+
+### 4b-2: what the next run should show
+
+4b-2 ([decision 0013](../decisions/0013-balloons-and-effects.md)) adds
+cards and effects, and fixes the tapback badge colour. Which messages are
+items does not change: 371,159 = 355,107 + 16,052, 883 conversations, 0
+render errors, and every 4b-1 count stays the same, with one exception: a
+poll vote is no longer counted as `balloon:app`, so `balloon:app` drops by
+the number of votes that carried the Polls bundle ID.
+
+- **Badge colour.** `details.reaction_badges` splits the 15,921 drawn
+  reactions into `mine_on_mine`, `mine_on_theirs`, `theirs_on_mine` and
+  `theirs_on_theirs`, and the badges they make into `blue` and `gray`.
+  `theirs_on_theirs` is how many reactions were drawn blue by mistake
+  before. `sender_mismatch` (drawn) and `sender_mismatch_rows` (every row)
+  count reactions whose "from me" disagrees with their sender; both are
+  expected to be 0, which would confirm the bug was only in the colour. Any
+  that are not 0 are listed with GUIDs under
+  `problem:reaction_sender_mismatch`.
+- **Balloons.** `details.balloons.url` and `.app` split `balloon:url` and
+  `balloon:app` by kind and by how the payload was read (`content`,
+  `no_payload`, `unreadable`, `empty`, `opaque`). `link_preview:content` +
+  `link_preview:url_only` = `balloon:url`; `app:content` + `app:no_content`
+  = `balloon:app`. `problem:balloon_unreadable` lists payloads no parser
+  read. `details.balloons.polls` counts polls, options and votes.
+- **Effects.** `details.effects.bubble` and `.screen` count effects by name;
+  each sums to `effect:bubble` or `effect:screen`. A name `other` means a
+  style ID this version does not name.

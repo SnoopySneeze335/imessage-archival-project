@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use super::{
     Body, FEATURES, Item, ReactionTally, Timeline, all_reactions, file_state, load,
-    standing_reactions,
+    sender_mismatch, standing_reactions,
 };
 
 /// What one run found.
@@ -48,6 +48,83 @@ pub struct Details {
     pub replies: Replies,
     pub edits: Edits,
     pub parts: Parts,
+    pub reaction_badges: ReactionBadges,
+    pub balloons: Balloons,
+    pub effects: Effects,
+}
+
+/// Link previews (`url`) and app balloons (`app`) by what their stored
+/// payload gave the card. For each: `total = content + no_content`,
+/// `no_content = no_payload + unreadable + empty + opaque`, and the kinds
+/// sum to the total.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
+pub struct Balloons {
+    pub url: BalloonTally,
+    pub app: BalloonTally,
+    pub polls: Polls,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
+pub struct BalloonTally {
+    pub total: usize,
+    /// A title, summary, site, caption, Check In or poll to show.
+    pub content: usize,
+    pub no_content: usize,
+    /// No `payload_data` in the current version.
+    pub no_payload: usize,
+    /// A payload no parser could read (`problem:balloon_unreadable`).
+    pub unreadable: usize,
+    /// Read, with nothing in it to show.
+    pub empty: usize,
+    /// Handwriting and Digital Touch: not parsed in v1.
+    pub opaque: usize,
+    /// By card kind (`link`, `music`, `apple_pay`, `poll`, `app`, ...).
+    pub by_kind: BTreeMap<String, usize>,
+}
+
+/// Polls (`app:poll` = `polls + updates`).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
+pub struct Polls {
+    pub polls: usize,
+    /// Later messages that changed a poll's options.
+    pub updates: usize,
+    pub options: usize,
+    /// Vote messages read into the tallies.
+    pub vote_messages: usize,
+    /// Votes standing after each voter's latest choice.
+    pub votes: usize,
+}
+
+/// Messages sent with an effect, by name (`other` for one this version does
+/// not name). `effect:bubble` and `effect:screen` equal their sums.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
+pub struct Effects {
+    pub bubble: BTreeMap<String, usize>,
+    pub screen: BTreeMap<String, usize>,
+}
+
+/// Standing reactions as the UI draws them: whose they are against whose
+/// message they sit on, and the badges they make. A badge is one per part
+/// with reactions; it is blue when one of its reactions is mine and gray
+/// otherwise, whoever sent the message.
+///
+/// `parts.reactions_drawn = mine_on_mine + mine_on_theirs + theirs_on_mine
+/// + theirs_on_theirs`, and `badges = blue + gray`.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
+pub struct ReactionBadges {
+    pub mine_on_mine: usize,
+    pub mine_on_theirs: usize,
+    pub theirs_on_mine: usize,
+    pub theirs_on_theirs: usize,
+    pub badges: usize,
+    pub blue: usize,
+    pub gray: usize,
+    /// Drawn reactions whose "from me" disagrees with their sender (from me
+    /// with a sender, or from someone with none): the
+    /// `problem:reaction_sender_mismatch` reactions. Expected 0.
+    pub sender_mismatch: usize,
+    /// The same test over every reaction row in the archive, drawn or not.
+    pub sender_mismatch_rows: usize,
 }
 
 /// Items flagged edited (the `edited` label): `edited = with_history +
@@ -265,12 +342,80 @@ pub fn run(db: &Connection, opts: Options) -> Result<Report> {
         if !item.unsent_parts.is_empty() {
             details.edits.unsent_part_items += 1;
         }
-        let pt = &mut details.parts;
-        pt.multi_part_items += usize::from(has("parts"));
+        if let Body::Message {
+            card: Some(c),
+            balloon,
+            ..
+        } = &item.body
+        {
+            let bl = &mut details.balloons;
+            let t = if *balloon == Some("url") {
+                &mut bl.url
+            } else {
+                &mut bl.app
+            };
+            t.total += 1;
+            *t.by_kind.entry(c.kind.to_owned()).or_default() += 1;
+            match c.read {
+                "content" => t.content += 1,
+                r => {
+                    t.no_content += 1;
+                    match r {
+                        "no_payload" => t.no_payload += 1,
+                        "unreadable" => t.unreadable += 1,
+                        "opaque" => t.opaque += 1,
+                        _ => t.empty += 1,
+                    }
+                }
+            }
+            if let Some(p) = &c.poll {
+                let pl = &mut bl.polls;
+                if p.update {
+                    pl.updates += 1;
+                } else {
+                    pl.polls += 1;
+                    pl.vote_messages += p.vote_messages;
+                    pl.votes += p.options.iter().map(|o| o.votes).sum::<usize>();
+                }
+                pl.options += p.options.len();
+            }
+        }
+        if let (Some(e), Some(name)) = (&item.effect, item.effect_name) {
+            let fx = &mut details.effects;
+            let map = if e.starts_with("com.apple.MobileSMS.expressivesend.") {
+                &mut fx.bubble
+            } else {
+                &mut fx.screen
+            };
+            *map.entry(name.to_owned()).or_default() += 1;
+        }
+        details.parts.multi_part_items += usize::from(has("parts"));
         let numbered = match &item.body {
             Body::Message { parts, .. } => parts.len(),
             _ => 1,
         };
+        let rb = &mut details.reaction_badges;
+        let mut badges: BTreeMap<i64, bool> = BTreeMap::new();
+        for r in &item.reactions {
+            match (r.from_me, item.from_me) {
+                (true, true) => rb.mine_on_mine += 1,
+                (true, false) => rb.mine_on_theirs += 1,
+                (false, true) => rb.theirs_on_mine += 1,
+                (false, false) => rb.theirs_on_theirs += 1,
+            }
+            rb.sender_mismatch += usize::from(sender_mismatch(r));
+            // As the UI does: a part past the last goes on the last.
+            let on = if usize::try_from(r.part).is_ok_and(|p| p < numbered) {
+                r.part
+            } else {
+                i64::try_from(numbered.saturating_sub(1)).unwrap_or(0)
+            };
+            *badges.entry(on).or_default() |= r.from_me;
+        }
+        rb.badges += badges.len();
+        rb.blue += badges.values().filter(|&&mine| mine).count();
+        rb.gray += badges.values().filter(|&&mine| !mine).count();
+        let pt = &mut details.parts;
         for r in &item.reactions {
             pt.reactions_drawn += 1;
             if usize::try_from(r.part).is_ok_and(|p| p < numbered) {
@@ -432,6 +577,15 @@ pub fn run(db: &Connection, opts: Options) -> Result<Report> {
         }
     }
 
+    // Reaction rows whose "from me" disagrees with their sender, drawn or
+    // not; a sender is a handle row with an address, as the view reads it.
+    details.reaction_badges.sender_mismatch_rows = count(
+        "SELECT COUNT(*) FROM reaction r
+         JOIN message m ON m.id = r.message_id
+         LEFT JOIN handle h ON h.id = m.sender_handle_id
+         WHERE (m.is_from_me != 0) = (h.address IS NOT NULL)",
+    )?;
+
     // Replies.
     let rp = &mut details.replies;
     rp.with_reply_to = count("SELECT COUNT(*) FROM message WHERE reply_to_guid IS NOT NULL")?;
@@ -489,6 +643,10 @@ impl Sum {
             holds: total == parts,
         }
     }
+}
+
+fn no_content(t: &BalloonTally) -> usize {
+    t.no_payload + t.unreadable + t.empty + t.opaque
 }
 
 /// Every way the report's counts must add up. `render` prints them and the
@@ -603,6 +761,99 @@ pub fn sums(r: &Report) -> Vec<Sum> {
             "parts.reactions_drawn = in_range + out_of_range",
             d.parts.reactions_drawn,
             d.parts.reactions_in_range + d.parts.reactions_out_of_range,
+        ),
+        Sum::new(
+            "parts.reactions_drawn = mine/theirs on mine/theirs",
+            d.parts.reactions_drawn,
+            d.reaction_badges.mine_on_mine
+                + d.reaction_badges.mine_on_theirs
+                + d.reaction_badges.theirs_on_mine
+                + d.reaction_badges.theirs_on_theirs,
+        ),
+        Sum::new(
+            "reaction_badges.badges = blue + gray",
+            d.reaction_badges.badges,
+            d.reaction_badges.blue + d.reaction_badges.gray,
+        ),
+        Sum::new(
+            "balloon:url = balloons.url.total",
+            feature("balloon:url"),
+            d.balloons.url.total,
+        ),
+        Sum::new(
+            "balloon:app = balloons.app.total",
+            feature("balloon:app"),
+            d.balloons.app.total,
+        ),
+        Sum::new(
+            "balloons.url.total = content + no_content",
+            d.balloons.url.total,
+            d.balloons.url.content + d.balloons.url.no_content,
+        ),
+        Sum::new(
+            "balloons.app.total = content + no_content",
+            d.balloons.app.total,
+            d.balloons.app.content + d.balloons.app.no_content,
+        ),
+        Sum::new(
+            "link_preview:content = balloons.url.content",
+            feature("link_preview:content"),
+            d.balloons.url.content,
+        ),
+        Sum::new(
+            "link_preview:url_only = balloons.url.no_content",
+            feature("link_preview:url_only"),
+            d.balloons.url.no_content,
+        ),
+        Sum::new(
+            "app:content = balloons.app.content",
+            feature("app:content"),
+            d.balloons.app.content,
+        ),
+        Sum::new(
+            "app:no_content = balloons.app.no_content",
+            feature("app:no_content"),
+            d.balloons.app.no_content,
+        ),
+        Sum::new(
+            "balloons.url.no_content = no_payload + unreadable + empty + opaque",
+            d.balloons.url.no_content,
+            no_content(&d.balloons.url),
+        ),
+        Sum::new(
+            "balloons.app.no_content = no_payload + unreadable + empty + opaque",
+            d.balloons.app.no_content,
+            no_content(&d.balloons.app),
+        ),
+        Sum::new(
+            "balloons.url.total = its kinds",
+            d.balloons.url.total,
+            d.balloons.url.by_kind.values().sum(),
+        ),
+        Sum::new(
+            "balloons.app.total = its kinds",
+            d.balloons.app.total,
+            d.balloons.app.by_kind.values().sum(),
+        ),
+        Sum::new(
+            "problem:balloon_unreadable = url.unreadable + app.unreadable",
+            problem("problem:balloon_unreadable"),
+            d.balloons.url.unreadable + d.balloons.app.unreadable,
+        ),
+        Sum::new(
+            "app:poll = balloons.polls.polls + updates",
+            feature("app:poll"),
+            d.balloons.polls.polls + d.balloons.polls.updates,
+        ),
+        Sum::new(
+            "effect:bubble = effects.bubble by name",
+            feature("effect:bubble"),
+            d.effects.bubble.values().sum(),
+        ),
+        Sum::new(
+            "effect:screen = effects.screen by name",
+            feature("effect:screen"),
+            d.effects.screen.values().sum(),
         ),
         Sum::new(
             "problem:empty = its four reasons",
