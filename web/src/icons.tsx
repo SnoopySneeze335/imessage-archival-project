@@ -72,3 +72,19 @@ export function Paperclip() {
     </Icon>
   );
 }
+
+export function ChevronRight() {
+  return (
+    <Icon>
+      <path d="m9 18 6-6-6-6" />
+    </Icon>
+  );
+}
+
+export function Play() {
+  return (
+    <Icon>
+      <path d="M6 4l14 8-14 8z" fill="currentColor" />
+    </Icon>
+  );
+}

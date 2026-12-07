@@ -149,8 +149,15 @@ export interface Card {
   site: string | null;
   /** http(s) only; opened by the reader, never fetched. */
   url: string | null;
-  check_in: { state: "expected" | "was_expected" | "checked_in"; at: number } | null;
-  poll: { options: PollOption[]; update: boolean; vote_messages: number } | null;
+  check_in: {
+    state: "expected" | "was_expected" | "checked_in";
+    at: number;
+  } | null;
+  poll: {
+    options: PollOption[];
+    update: boolean;
+    vote_messages: number;
+  } | null;
   read: "content" | "no_payload" | "unreadable" | "empty" | "opaque";
   /** A link preview's image: an attachment of the message. */
   image: Attachment | null;
@@ -270,7 +277,9 @@ export interface Thread {
 }
 
 export function fetchThread(guid: string, signal?: AbortSignal): Promise<Thread> {
-  return request<Thread>(`/api/messages/${encodeURIComponent(guid)}/thread`, { signal });
+  return request<Thread>(`/api/messages/${encodeURIComponent(guid)}/thread`, {
+    signal,
+  });
 }
 
 /** A poll's standing vote: you, or someone's address (names arrive in 4d). */
@@ -285,4 +294,31 @@ export interface PollOption {
   text: string;
   votes: number;
   voters: Voter[];
+}
+
+// ---- Media of a conversation (decision 0015).
+
+/** A photo or video of a conversation, for the viewer and the gallery. */
+export interface MediaEntry {
+  /** Position of its item in the conversation; -1 when not known. */
+  index: number;
+  part: number;
+  /** The attachment's GUID. */
+  guid: string;
+  sent_at: number | null;
+  from_me: boolean;
+  media: MediaKind;
+  name: string | null;
+  bytes: number | null;
+  urls: FileUrls;
+}
+
+export interface MediaList {
+  total: number;
+  /** Oldest first. */
+  media: MediaEntry[];
+}
+
+export function fetchMedia(id: string, signal?: AbortSignal): Promise<MediaList> {
+  return request<MediaList>(`/api/conversations/${encodeURIComponent(id)}/media`, { signal });
 }

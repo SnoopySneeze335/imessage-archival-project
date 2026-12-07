@@ -70,6 +70,7 @@ cargo run -p imessage-ap -- derive --data ./data --plan  # what derive would do;
 cargo run -p imessage-ap -- derive --data ./data   # previews, voice and video conversions; resumable; --kind image|video|voice
 cargo run -p imessage-ap -- stats --data ./data
 cargo run -p imessage-ap -- check-render --data ./data   # every message through the view; counts and GUIDs only
+cargo run -p imessage-ap -- inspect --backup fixtures/out/backup-v1   # stickers and backgrounds in a backup; counts and key names only
 cargo run -p imessage-ap -- migrate --data ./data   # schema upgrade only (ingest also migrates)
 
 # Web
@@ -166,6 +167,8 @@ what they cover; to reverse one, add a new record that supersedes it.
   and effects.
 - [0014](docs/decisions/0014-serving-attachments.md): the file route, derived
   files before originals, range requests, downloads that never run as pages.
+- [0015](docs/decisions/0015-viewer-gallery-inspect.md): the media list,
+  the full-screen viewer, the details panel and gallery, and `inspect`.
 
 ## Dependencies
 

@@ -87,20 +87,42 @@ function spotOf(el: Element): Spot | null {
 function ScreenEffect({
   name,
   text,
-  spot,
+  anchor,
   onDone,
 }: {
   name: string;
   text: string | null;
-  spot: Spot | null;
+  /** The message's Replay button; Spotlight follows its message. */
+  anchor: Element | null;
   onDone: () => void;
 }) {
   const done = useRef(onDone);
   done.current = onDone;
+  const [spot, setSpot] = useState<Spot | null>(() => (anchor ? spotOf(anchor) : null));
   useEffect(() => {
     const t = window.setTimeout(() => done.current(), SCREEN_MS);
     return () => window.clearTimeout(t);
   }, []);
+  // The page may scroll while the effect plays: keep the light on the
+  // message (any scrolling element, so listen in the capture phase).
+  useEffect(() => {
+    if (!anchor || name !== "spotlight") return;
+    let frame = 0;
+    const update = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (anchor.isConnected) setSpot(spotOf(anchor));
+      });
+    };
+    window.addEventListener("scroll", update, true);
+    window.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("scroll", update, true);
+      window.removeEventListener("resize", update);
+      cancelAnimationFrame(frame);
+    };
+  }, [anchor, name]);
   return createPortal(
     <div
       className={`fx-screen fx-${name}`}
@@ -132,7 +154,7 @@ export function EffectNote({
   onReplayBubble: () => void;
 }) {
   const [playing, setPlaying] = useState(0);
-  const [spot, setSpot] = useState<Spot | null>(null);
+  const [anchor, setAnchor] = useState<Element | null>(null);
   const label = EFFECT_NAMES[name];
   return (
     <span className="effect-note" data-testid="effect-note">
@@ -147,7 +169,7 @@ export function EffectNote({
               e.stopPropagation();
               if (isBubbleEffect(name)) onReplayBubble();
               else {
-                setSpot(spotOf(e.currentTarget));
+                setAnchor(e.currentTarget);
                 setPlaying((p) => p + 1);
               }
             }}
@@ -157,7 +179,7 @@ export function EffectNote({
         </span>
       )}
       {playing > 0 && !isBubbleEffect(name) && (
-        <ScreenEffect key={playing} name={name} text={text} spot={spot} onDone={() => setPlaying(0)} />
+        <ScreenEffect key={playing} name={name} text={text} anchor={anchor} onDone={() => setPlaying(0)} />
       )}
     </span>
   );

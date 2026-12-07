@@ -4,11 +4,11 @@
 // image, plays a video with no conversion, or downloads it: originals may
 // sit on disks that are asleep. A file not in the backup is a placeholder
 // with its name and type.
-import { type CSSProperties, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { type CSSProperties, type ReactNode, createContext, useContext, useRef, useState } from "react";
 import type { Attachment } from "./api";
 import { mediaName } from "./format";
 import { Paperclip } from "./icons";
+import { Viewer, entryOf, startPlayer } from "./Viewer";
 
 /** Largest size an image or video is drawn at in a bubble, in CSS pixels. */
 const MAX_W = 240;
@@ -69,47 +69,25 @@ function Placeholder({ a, label }: { a: Attachment; label: string }) {
   );
 }
 
-/** A full-screen view of one image: the preview, or the original. */
-export function Viewer({ a, onClose }: { a: Attachment; onClose: () => void }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
-  const urls = a.urls;
-  if (!urls) return null;
-  return createPortal(
-    <div
-      className="viewer"
-      data-testid="viewer"
-      role="dialog"
-      aria-modal="true"
-      aria-label={a.name ?? mediaName(a.media)}
-      onClick={onClose}
-    >
-      <div className="viewer-bar" onClick={(e) => e.stopPropagation()}>
-        <span className="viewer-name">{a.name ?? mediaName(a.media)}</span>
-        <a className="viewer-action" href={`${urls.original}?download`} download data-testid="viewer-download">
-          Download original
-        </a>
-        <button type="button" className="viewer-action" onClick={onClose}>
-          Close
-        </button>
-      </div>
-      {urls.view ? (
-        <img className="viewer-image" src={urls.view} alt={a.name ?? mediaName(a.media)} onClick={(e) => e.stopPropagation()} />
-      ) : (
-        <p className="viewer-note">This file can't be shown here. Download it to open it.</p>
-      )}
-    </div>,
-    document.body,
-  );
+/**
+ * Opens the full-screen viewer at an attachment. A conversation provides it
+ * so the viewer can move through the conversation's media; without one, the
+ * viewer shows the attachment alone.
+ */
+export const OpenMedia = createContext<((a: Attachment) => void) | null>(null);
+
+/** The viewer for one attachment, or the conversation's opener. */
+function useOpen(a: Attachment): [() => void, ReactNode] {
+  const open = useContext(OpenMedia);
+  const [alone, setAlone] = useState(false);
+  const entry = entryOf(a);
+  const viewer =
+    alone && entry ? <Viewer entries={[entry]} start={entry.guid} onClose={() => setAlone(false)} /> : null;
+  return [() => (open ? open(a) : setAlone(true)), viewer];
 }
 
 function Picture({ a }: { a: Attachment }) {
-  const [open, setOpen] = useState(false);
+  const [open, viewer] = useOpen(a);
   const urls = a.urls;
   if (!urls?.thumb) return null;
   const [w, h] = drawnSize(a);
@@ -123,30 +101,14 @@ function Picture({ a }: { a: Attachment }) {
         aria-label={`Open ${name}`}
         onClick={(e) => {
           e.stopPropagation();
-          setOpen(true);
+          open();
         }}
       >
         <img src={urls.thumb} width={w} height={h} alt={name} loading="lazy" decoding="async" />
       </button>
-      {open && <Viewer a={a} onClose={() => setOpen(false)} />}
+      {viewer}
     </>
   );
-}
-
-/**
- * Starts a player inside the reader's tap. The element has no `src` until
- * then: Safari ignores `preload="none"` and would fetch the file while it
- * is merely on screen, waking the disks the original sits on. Setting the
- * source and calling play() in the same tap is also what Safari needs to
- * play with sound.
- */
-function startPlayer(el: HTMLMediaElement | null, src: string) {
-  if (!el) return;
-  el.src = src;
-  el.controls = true;
-  void el.play().catch(() => {
-    // Autoplay refused (no sound device, a policy): the controls are there.
-  });
 }
 
 function Video({ a }: { a: Attachment }) {
@@ -258,7 +220,7 @@ export function MediaPart({ a, voice }: { a: Attachment; voice: boolean }) {
 }
 
 function ViewLink({ a }: { a: Attachment }) {
-  const [open, setOpen] = useState(false);
+  const [open, viewer] = useOpen(a);
   return (
     <>
       <button
@@ -267,7 +229,7 @@ function ViewLink({ a }: { a: Attachment }) {
         data-testid="media-open"
         onClick={(e) => {
           e.stopPropagation();
-          setOpen(true);
+          open();
         }}
       >
         <Paperclip />
@@ -276,7 +238,7 @@ function ViewLink({ a }: { a: Attachment }) {
           <span className="file-meta">{typeText(a)} · No thumbnail</span>
         </span>
       </button>
-      {open && <Viewer a={a} onClose={() => setOpen(false)} />}
+      {viewer}
     </>
   );
 }
@@ -285,5 +247,7 @@ function ViewLink({ a }: { a: Attachment }) {
 export function StickerImage({ a, size }: { a: Attachment; size: number }) {
   const src = a.urls?.thumb ?? a.urls?.view;
   if (!src) return null;
-  return <img className="sticker-glyph" src={src} width={size} height={size} alt="Sticker" loading="lazy" decoding="async" />;
+  return (
+    <img className="sticker-glyph" src={src} width={size} height={size} alt="Sticker" loading="lazy" decoding="async" />
+  );
 }

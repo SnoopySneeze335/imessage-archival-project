@@ -441,3 +441,37 @@ identity below was recomputed from those counts and holds.
 - **Poll voters.** 4 votes = 1 by you + 3 named by their sender + 0 by the
   payload alone. All 3 payload handles equal the sender's address, so iOS
   stores the voter's own address as `participantHandle`.
+
+### 4c-2a: what the next run should show
+
+4c-2a ([decision 0015](../decisions/0015-viewer-gallery-inspect.md)) adds
+the viewer's media list. Which messages are items does not change: 371,159
+= 355,107 + 16,052, 883 conversations, 0 render errors, and every 4c-1
+count stays the same.
+
+- **Media.** `details.media.gallery` = `images` + `videos`: the photos with
+  a full-screen view and the videos with something to play, among the
+  attachments drawn as parts. It should be a little under `files.view` +
+  the videos in `files.play` (about 16,000 to 17,500), since sticker parts
+  and voice and audio files are left out. `media.listed` (every
+  conversation's list, read the way the app reads it) must equal
+  `media.in_conversations` (the same set, counted once per conversation an
+  item is in, so at least `gallery`).
+
+`inspect` is new and prints counts and Apple's key names only. What to look
+at:
+
+- **Stickers.** `messages` = `archived_as_reactions` + `archived_as_items`.
+  Stickers drawn as separate messages are the `archived_as_items`; how many
+  of them name a target (`items_naming_a_target`, `by_target_form`) and
+  which keys `sticker_user_info`, `attribution_info` and
+  `message_summary_info` hold (position, scale or rotation would show as
+  numeric keys with ranges) decide whether 4c-2b can place them on the
+  bubble.
+- **Backgrounds.** `changed_events` and `removed_events` should match
+  check-render's `event:background_changed` and `event:background_removed`.
+  `changed_events_with_attachments` and `event_attachment_files_in_backup`
+  say whether each change kept its picture; `background_folders` and its
+  `subfolders_by_files` say whether the backup holds background files and
+  whether a chat keeps more than one; `chat_properties.keys` shows how a
+  chat names its current background.

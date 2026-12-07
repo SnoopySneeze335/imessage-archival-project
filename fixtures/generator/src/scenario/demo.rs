@@ -1087,6 +1087,56 @@ fn large_chat(b: &mut Builder) {
             m.thread_originator_guid = Some(t.clone());
             m.thread_originator_part = Some("0:0:10".to_owned());
         }
+        // About 100 photos and a few videos over the six years, so the
+        // gallery has many months and the viewer has much to move through.
+        if n % 250 == 125 {
+            let k = n / 250;
+            let from = if from_me { From::Me } else { From::H(theo) };
+            b.now = now;
+            m.text = Some("\u{FFFC}".to_owned());
+            m.text_only_in_body = false;
+            let a = if k % 20 == 7 {
+                b.attachment(
+                    &format!("IMG_{}.MP4", 5000 + k),
+                    "video/mp4",
+                    "public.mpeg-4",
+                    Some(AAC_VIDEO_SAMPLE.to_vec()),
+                    true,
+                    false,
+                    from,
+                )
+            } else if k % 5 == 3 {
+                b.attachment(
+                    &format!("IMG_{}.HEIC", 5000 + k),
+                    "image/heic",
+                    "public.heic",
+                    Some(HEIC_SAMPLE.to_vec()),
+                    true,
+                    false,
+                    from,
+                )
+            } else {
+                let k8 = k as u8;
+                b.attachment(
+                    &format!("IMG_{}.PNG", 5000 + k),
+                    "image/png",
+                    "public.png",
+                    Some(crate::media::png(
+                        24 + u32::from(k8 % 8) * 8,
+                        [
+                            k8.wrapping_mul(37),
+                            120u8.wrapping_add(k8.wrapping_mul(11)),
+                            200u8.wrapping_sub(k8.wrapping_mul(23)),
+                        ],
+                        [235, 235, 235],
+                    )),
+                    true,
+                    false,
+                    from,
+                )
+            };
+            m.attachments.push(a);
+        }
         targets.push(m.guid.clone());
         b.s.messages.push(m);
         if n % 61 == 30 {
