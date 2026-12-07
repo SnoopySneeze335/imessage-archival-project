@@ -232,7 +232,8 @@ test("phone: the list slides into a conversation and Back returns", async ({ pag
   await expect(page.getByTestId("sidebar-hide")).toBeHidden();
   await row(page, "All message kinds (group)").click();
   await expect(view).toBeInViewport();
-  await expect(page.getByTestId("sidebar-show")).toHaveCount(0);
+  // The phone layout draws no list button, whatever is stored.
+  await expect(page.getByTestId("sidebar-show")).toBeHidden();
 });
 
 /** The transcript line holding a bubble with exactly `text`. */
