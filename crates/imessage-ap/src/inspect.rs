@@ -163,7 +163,9 @@ fn value_type(v: &Value) -> &'static str {
 }
 
 impl Census {
-    fn add_blob(&mut self, blob: Option<Vec<u8>>) {
+    /// Adds one column value: a property list, or anything else (counted
+    /// as unreadable).
+    pub fn add_blob(&mut self, blob: Option<Vec<u8>>) {
         let Some(blob) = blob.filter(|b| !b.is_empty()) else {
             return;
         };
@@ -502,80 +504,8 @@ fn files(manifest: &Connection, bg: &mut Backgrounds) -> Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn keys_that_could_hold_personal_data_are_not_printed() {
-        for k in ["pgensx", "bundle-id", "$class", "NS.keys", "ams", "sid"] {
-            assert!(safe_key(k), "{k}");
-        }
-        for k in [
-            "+12065550120",
-            "someone@example.com",
-            "A77A0001-0000-0000-0000-000000000001",
-            "chat100000000000000002",
-            "a name with spaces",
-        ] {
-            assert!(!safe_key(k), "{k}");
-        }
-        assert!(safe_name("Attachments", false));
-        assert!(!safe_name("+12065550120", false));
-        assert!(!safe_name("IMG_2001.PNG", false));
-    }
-
-    #[test]
-    fn census_shows_key_names_and_numbers_never_values() {
-        use plist::{Dictionary, Uid};
-        let mut class = Dictionary::new();
-        class.insert("$classname".into(), Value::String("NSDictionary".into()));
-        let mut dict = Dictionary::new();
-        dict.insert(
-            "NS.keys".into(),
-            Value::Array(vec![Value::Uid(Uid::new(2)), Value::Uid(Uid::new(3))]),
-        );
-        dict.insert(
-            "NS.objects".into(),
-            Value::Array(vec![Value::Uid(Uid::new(4)), Value::Uid(Uid::new(5))]),
-        );
-        dict.insert("$class".into(), Value::Uid(Uid::new(6)));
-        let mut top = Dictionary::new();
-        top.insert("root".into(), Value::Uid(Uid::new(1)));
-        let mut root = Dictionary::new();
-        root.insert("$archiver".into(), Value::String("NSKeyedArchiver".into()));
-        root.insert("$top".into(), Value::Dictionary(top));
-        root.insert(
-            "$objects".into(),
-            Value::Array(vec![
-                Value::String("$null".into()),
-                Value::Dictionary(dict),
-                Value::String("pgensx".into()),
-                Value::String("+12065550120".into()),
-                Value::Real(0.25),
-                Value::String("Rowan Pike".into()),
-                Value::Dictionary(class),
-            ]),
-        );
-        let mut plain = Dictionary::new();
-        plain.insert("sid".into(), Value::Integer(7.into()));
-        plain.insert(
-            "someone@example.com".into(),
-            Value::String("Rowan Pike".into()),
-        );
-
-        let mut c = Census::default();
-        for v in [Value::Dictionary(root), Value::Dictionary(plain)] {
-            let mut buf = Vec::new();
-            v.to_writer_binary(&mut buf).unwrap();
-            c.add_blob(Some(buf));
-        }
-        c.add_blob(Some(b"not a plist".to_vec()));
-        let json = serde_json::to_string(&c).unwrap();
-        assert_eq!((c.present, c.unreadable), (3, 1));
-        let x = &c.keys["NSDictionary.pgensx"];
-        assert_eq!((x.min, x.max), (Some(0.25), Some(0.25)));
-        assert!(c.keys.contains_key("sid") && c.keys.contains_key("NSDictionary.<other>"));
-        for w in ["+12065550120", "Rowan", "example.com", "NSKeyedArchiver"] {
-            assert!(!json.contains(w), "{w} in {json}");
-        }
-    }
+    // Key filtering and the census are tested in tests/inspect.rs, with the
+    // demo's invented numbers and addresses from fixtures/.
 
     #[test]
     fn target_forms() {
