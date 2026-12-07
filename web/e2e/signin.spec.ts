@@ -2,6 +2,48 @@ import { expect, test, type Page } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { demoData, emptyData, setupCode, startServer, type Server } from "./server";
 
+/** The widths the sign-in card is checked at: a desktop window and a phone. */
+const WIDTHS = [
+  { name: "desktop", width: 1280, height: 800 },
+  { name: "phone", width: 390, height: 844 },
+];
+
+/**
+ * The card's contents form one column: every block (title, notices, each
+ * field, the button, the "Forgot it?" line) starts below the one before it
+ * and lies wholly inside the card.
+ */
+async function expectStacked(page: Page, expected: string[]) {
+  const card = page.getByTestId("auth-card");
+  await expect(card).toBeVisible();
+  const boxes = await card.evaluate((el) => {
+    const blocks: Element[] = [];
+    for (const child of Array.from(el.children)) {
+      if (child.tagName === "FORM") blocks.push(...Array.from(child.children));
+      else blocks.push(child);
+    }
+    const r = (e: Element) => {
+      const b = e.getBoundingClientRect();
+      return { top: b.top, bottom: b.bottom, left: b.left, right: b.right };
+    };
+    return {
+      card: r(el),
+      blocks: blocks.map((b) => ({ text: (b.textContent ?? "").trim().slice(0, 30), ...r(b) })),
+    };
+  });
+  const texts = boxes.blocks.map((b) => b.text);
+  for (const e of expected) expect(texts.some((t) => t.startsWith(e)), `${e} in ${texts.join(" | ")}`).toBe(true);
+  const slack = 1;
+  for (const [i, b] of boxes.blocks.entries()) {
+    expect(b.left, `${b.text} left`).toBeGreaterThanOrEqual(boxes.card.left - slack);
+    expect(b.right, `${b.text} right`).toBeLessThanOrEqual(boxes.card.right + slack);
+    expect(b.bottom, `${b.text} bottom`).toBeLessThanOrEqual(boxes.card.bottom + slack);
+    expect(b.top, `${b.text} top`).toBeGreaterThanOrEqual(boxes.card.top - slack);
+    const prev = boxes.blocks[i - 1];
+    if (prev) expect(b.top, `${b.text} below ${prev.text}`).toBeGreaterThanOrEqual(prev.bottom - slack);
+  }
+}
+
 /** Every request the page makes must go to the app itself. */
 function recordOrigins(page: Page, app: string): string[] {
   const others: string[] = [];
@@ -51,6 +93,44 @@ test.describe("first run", () => {
     await expect(page.getByTestId("no-archive")).toBeVisible();
     expect(others).toEqual([]);
   });
+});
+
+test.describe("sign-in layout", () => {
+  test.skip(!existsSync(`${demoData}/.demo-ready`), "run scripts/demo.sh --prepare first");
+  let server: Server;
+  test.beforeEach(async ({ page }) => {
+    server = await startServer({ data: demoData, demo: true });
+    // 127.0.0.1 is a secure context; pretend it is not, so the HTTPS notice
+    // is drawn and checked too.
+    await page.addInitScript(() => Object.defineProperty(window, "isSecureContext", { value: false }));
+  });
+  test.afterEach(async () => server.stop());
+
+  for (const size of WIDTHS) {
+    test(`the sign-in card is one column (${size.name})`, async ({ page }, info) => {
+      await page.setViewportSize({ width: size.width, height: size.height });
+      await page.goto(server.url);
+      await expectStacked(page, ["imessage-ap", "Demo archive", "Password", "Sign in", "Forgot it?", "This page is not using HTTPS"]);
+      await page.screenshot({ path: info.outputPath(`sign-in-${size.name}-${info.project.name}.png`) });
+    });
+  }
+});
+
+test.describe("first-run layout", () => {
+  let server: Server;
+  test.beforeEach(async ({ page }) => {
+    server = await startServer({ data: emptyData(), cleanup: true });
+    await page.addInitScript(() => Object.defineProperty(window, "isSecureContext", { value: false }));
+  });
+  test.afterEach(async () => server.stop());
+
+  for (const size of WIDTHS) {
+    test(`the setup card is one column (${size.name})`, async ({ page }) => {
+      await page.setViewportSize({ width: size.width, height: size.height });
+      await page.goto(server.url);
+      await expectStacked(page, ["Set a password", "Setup code", "Password", "Password again", "Set password", "This page is not using HTTPS"]);
+    });
+  }
 });
 
 test.describe("demo archive", () => {

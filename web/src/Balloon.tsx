@@ -2,7 +2,7 @@
 // stored payload (decision 0013). Nothing is fetched: a link opens in a new
 // tab only when the reader taps it, and preview images wait for 4c.
 import type { Card } from "./api";
-import { cardTime } from "./format";
+import { cardTime, formatAddress } from "./format";
 
 const KIND_GLYPH: Record<string, string> = {
   link: "🔗",
@@ -65,6 +65,11 @@ function Poll({ poll }: { poll: NonNullable<Card["poll"]> }) {
           <span className="poll-bar" style={{ width: total ? `${(100 * o.votes) / total}%` : "0%" }} />
           <span className="poll-text">{o.text}</span>
           {!poll.update && <span className="poll-votes">{o.votes}</span>}
+          {!poll.update && o.voters.length > 0 && (
+            <span className="poll-voters" data-testid="poll-voters">
+              {o.voters.map((v) => (v.me ? "You" : v.address ? formatAddress(v.address) : "Someone")).join(", ")}
+            </span>
+          )}
         </li>
       ))}
     </ol>
@@ -76,21 +81,37 @@ export function BalloonCard({ card, text }: { card: Card; text: string | null })
   const content = card.read === "content";
   const title = content ? card.title : isLink && card.url ? urlLine(card.url) : card.app_name;
   const header = !isLink ? (card.app_name ?? "App message") : null;
+  // A link preview's image, from the archive: its thumbnail, never the web.
+  const image = card.image?.urls?.thumb ?? null;
   const body = (
     <>
-      <span className={`card-icon kind-${card.kind}`} aria-hidden="true">
-        {KIND_GLYPH[card.kind] ?? KIND_GLYPH.app}
-      </span>
-      <span className="card-body">
-        {header && <span className="card-app">{header}</span>}
-        {card.poll?.update && <span className="card-title">Changed the poll</span>}
-        {title && !(header && title === header) && <span className="card-title">{title}</span>}
-        {content && card.subtitle && <span className="card-subtitle">{card.subtitle}</span>}
-        {content && card.summary && <span className="card-summary">{card.summary}</span>}
-        {card.check_in && <span className="card-subtitle">{checkInLine(card.check_in)}</span>}
+      {image ? (
+        <img
+          className="balloon-card-image"
+          data-testid="card-image"
+          src={image}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          {...(card.image?.thumb_size
+            ? { width: card.image.thumb_size[0], height: card.image.thumb_size[1] }
+            : {})}
+        />
+      ) : (
+        <span className={`balloon-card-icon kind-${card.kind}`} aria-hidden="true">
+          {KIND_GLYPH[card.kind] ?? KIND_GLYPH.app}
+        </span>
+      )}
+      <span className="balloon-card-body">
+        {header && <span className="balloon-card-app">{header}</span>}
+        {card.poll?.update && <span className="balloon-card-title">Changed the poll</span>}
+        {title && !(header && title === header) && <span className="balloon-card-title">{title}</span>}
+        {content && card.subtitle && <span className="balloon-card-subtitle">{card.subtitle}</span>}
+        {content && card.summary && <span className="balloon-card-summary">{card.summary}</span>}
+        {card.check_in && <span className="balloon-card-subtitle">{checkInLine(card.check_in)}</span>}
         {card.poll && <Poll poll={card.poll} />}
-        {!content && <span className="card-note">{emptyNote(card)}</span>}
-        {card.site && <span className="card-site">{card.site}</span>}
+        {!content && <span className="balloon-card-note">{emptyNote(card)}</span>}
+        {card.site && <span className="balloon-card-site">{card.site}</span>}
       </span>
     </>
   );
@@ -101,7 +122,7 @@ export function BalloonCard({ card, text }: { card: Card; text: string | null })
       {extra && <span className="text">{extra}</span>}
       {card.url ? (
         <a
-          className={`card${isLink ? " link-card" : ""}`}
+          className={`balloon-card${isLink ? " link-card" : ""}`}
           data-testid="card"
           data-kind={card.kind}
           data-read={card.read}
@@ -114,7 +135,7 @@ export function BalloonCard({ card, text }: { card: Card; text: string | null })
           {body}
         </a>
       ) : (
-        <span className="card" data-testid="card" data-kind={card.kind} data-read={card.read}>
+        <span className="balloon-card" data-testid="card" data-kind={card.kind} data-read={card.read}>
           {body}
         </span>
       )}

@@ -1,21 +1,16 @@
 // One timeline item. A message is drawn as its parts, each its own bubble
 // in iOS's order, with reactions on the part they name, the quoted original
 // above a reply, and "Edited", "N replies" and other notes below.
-// Attachments are labelled chips until 4c draws them. Link previews and app
-// balloons are cards (Balloon.tsx); effects are in Effects.tsx.
+// Attachments are drawn by Media.tsx. Link previews and app balloons are
+// cards (Balloon.tsx); effects are in Effects.tsx.
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { Attachment, Body, EmptyReason, Part, Placed, Quote, Reaction } from "./api";
+import type { Body, EmptyReason, Part, Placed, Quote, Reaction } from "./api";
 import { eventText, exactTime, formatAddress, mediaName, senderName } from "./format";
 import { Paperclip, Person } from "./icons";
 import { BalloonCard } from "./Balloon";
 import { EffectNote, isBubbleEffect } from "./Effects";
-
-const FILE_NOTES: Partial<Record<Attachment["state"], string>> = {
-  missing: "not in the backup",
-  no_path: "not in the backup",
-  not_copied: "not copied yet",
-};
+import { MediaPart, StickerImage, isVisual } from "./Media";
 
 /** What a message with nothing to show says, by reason. */
 export const EMPTY_NOTES: Record<EmptyReason, string> = {
@@ -48,6 +43,12 @@ const TAPBACK_NAMES: Record<string, string> = {
 
 function glyph(r: Reaction): string {
   return r.kind === "emoji" ? (r.emoji ?? "🙂") : (TAPBACKS[r.kind] ?? "•");
+}
+
+/** A reaction as drawn: its sticker's image, or its glyph. */
+function Glyph({ r, size }: { r: Reaction; size: number }) {
+  if (r.kind === "sticker" && r.sticker?.urls) return <StickerImage a={r.sticker} size={size} />;
+  return <>{glyph(r)}</>;
 }
 
 function who(r: Reaction): string {
@@ -87,10 +88,11 @@ function Reactions({ reactions, side }: { reactions: Reaction[]; side: "me" | "t
   const [pos, setPos] = useState<ListPos | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
-  const shown: string[] = [];
-  for (const r of reactions) {
-    const g = glyph(r);
-    if (!shown.includes(g)) shown.push(g);
+  // Up to three different glyphs; each sticker is its own image.
+  const shown: { key: string; r: Reaction }[] = [];
+  for (const [i, r] of reactions.entries()) {
+    const key = r.kind === "sticker" && r.sticker?.urls ? `sticker-${i}` : glyph(r);
+    if (!shown.some((s) => s.key === key)) shown.push({ key, r });
   }
   const mine = reactions.some((r) => r.from_me);
 
@@ -174,9 +176,9 @@ function Reactions({ reactions, side }: { reactions: Reaction[]; side: "me" | "t
           setOpen((o) => !o);
         }}
       >
-        {shown.slice(0, 3).map((g) => (
-          <span key={g} className="tapback">
-            {g}
+        {shown.slice(0, 3).map(({ key, r }) => (
+          <span key={key} className="tapback">
+            <Glyph r={r} size={18} />
           </span>
         ))}
         {reactions.length > 1 && <span className="count">{reactions.length}</span>}
@@ -193,7 +195,10 @@ function Reactions({ reactions, side }: { reactions: Reaction[]; side: "me" | "t
           >
             {reactions.map((r, i) => (
               <li key={i}>
-                <span className="tapback">{glyph(r)}</span> {who(r)}
+                <span className="tapback">
+                  <Glyph r={r} size={22} />
+                </span>{" "}
+                {who(r)}
                 <span className="muted"> · {TAPBACK_NAMES[r.kind] ?? r.kind}</span>
               </li>
             ))}
@@ -249,14 +254,10 @@ function partContent(b: MessageBody, part: Part, first: boolean) {
     case "attachment": {
       const a = b.attachments[part.index];
       if (!a) return <span className="unsupported">Attachment</span>;
-      const label =
-        a.media === "other" && a.name ? a.name : b.audio_message && a.media === "voice" ? "Voice message" : mediaName(a.media);
       return (
         <>
           {subject}
-          <span className="chips">
-            <Chip label={label} note={FILE_NOTES[a.state]} />
-          </span>
+          <MediaPart a={a} voice={b.audio_message && a.media === "voice"} />
         </>
       );
     }
@@ -353,7 +354,7 @@ export function Bubble({ item, group, revealed, onReveal, onThread, plain = fals
   const time = exactTime(item.sent_at);
   const color = bubbleColor(item);
   // Each drawn part: its number and content. Hidden parts keep their number.
-  const bubbles: { n: number; content: ReactNode; emoji: boolean; card?: boolean }[] = [];
+  const bubbles: { n: number; content: ReactNode; emoji: boolean; card?: boolean; media?: boolean }[] = [];
   if (b.kind === "unknown") {
     bubbles.push({ n: 0, content: <span className="unsupported">Unsupported message</span>, emoji: false });
   } else {
@@ -365,6 +366,11 @@ export function Bubble({ item, group, revealed, onReveal, onThread, plain = fals
         content: partContent(b, p, bubbles.length === 0),
         emoji: emoji && p.kind === "text",
         card: p.kind === "balloon" && b.card !== null,
+        // Photos and videos are drawn without a bubble, as in Messages.
+        media: p.kind === "attachment" && !b.subject && (() => {
+          const a = b.attachments[p.index];
+          return a !== undefined && isVisual(a);
+        })(),
       });
     });
     if (bubbles.length === 0) {
@@ -479,7 +485,7 @@ export function Bubble({ item, group, revealed, onReveal, onThread, plain = fals
               {reactions && <Reactions reactions={reactions} side={side} />}
               <div
                 key={replay}
-                className={`bubble ${x.emoji ? "emoji" : x.card ? "card-bubble" : color}${tail && !x.card ? " tail" : ""}${bubbleFx}${ink ? " ink" : ""}`}
+                className={`bubble ${x.emoji ? "emoji" : x.card ? "balloon-bubble" : x.media ? "media-bubble" : color}${tail && !x.card && !x.media ? " tail" : ""}${bubbleFx}${ink ? " ink" : ""}`}
                 title={time}
                 onClick={(e) => {
                   if (ink) {

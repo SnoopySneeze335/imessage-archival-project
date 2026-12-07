@@ -38,6 +38,7 @@ const POLLS: &str =
     "com.apple.messages.MSMessageExtensionBalloonPlugin:0000000000:com.apple.messages.Polls";
 const MUSIC_URL: &str = "https://music.example.com/album/ridge-sessions?i=1";
 const PLACE_URL: &str = "https://maps.example.com/?q=Ridge+Loop+Trailhead";
+const PHOTO_LINK_URL: &str = "https://photos.example.org/ridge-loop-autumn";
 
 /// A tiny invented PDF (one blank page).
 const PDF: &[u8] = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 72 72]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
@@ -398,6 +399,52 @@ fn kinds_chat(b: &mut Builder) {
             ("album", "Ridge Sessions".into()),
         ],
     ));
+
+    b.label(
+        c,
+        "link_preview:content",
+        "a link preview with its image, stored as an attachment of the message",
+    );
+    let i = b.push(Some(c), me, Some(PHOTO_LINK_URL.into()));
+    b.s.messages[i].balloon_bundle_id = Some(URL_BALLOON);
+    b.s.messages[i].payload_data = Some(plists::rich_link(
+        PHOTO_LINK_URL,
+        "Ridge Loop in autumn",
+        "imageMetadata",
+        &[],
+    ));
+    b.add_file(
+        i,
+        "preview.png",
+        "image/png",
+        "public.png",
+        Some(png(9)),
+        true,
+        false,
+    );
+
+    b.label(
+        c,
+        "link_preview:content",
+        "a link preview whose image has no type: drawn without it, counted",
+    );
+    let i = b.push(Some(c), rowan, Some(PHOTO_LINK_URL.into()));
+    b.s.messages[i].balloon_bundle_id = Some(URL_BALLOON);
+    b.s.messages[i].payload_data = Some(plists::rich_link(
+        PHOTO_LINK_URL,
+        "Ridge Loop in winter",
+        "imageMetadata",
+        &[],
+    ));
+    b.add_file(
+        i,
+        "8F3C2A.pluginPayloadAttachment",
+        "application/octet-stream",
+        "dyn.ah62d4rv4ge8043a",
+        Some(png(10)),
+        true,
+        false,
+    );
 
     b.label(c, "link_preview:content", "a place shared from Maps");
     let i = b.push(Some(c), me, Some(PLACE_URL.into()));
@@ -941,6 +988,38 @@ fn kinds_group(b: &mut Builder) {
     );
     let t = b.say(c, cleo, "A reaction with no sender");
     b.react(c, From::H(0), &t, Tapback::Emphasized, false);
+
+    b.label(
+        c,
+        "app:poll",
+        "a group poll: each option lists who chose it (Bram changed his vote)",
+    );
+    let poll = b.push(Some(c), cleo, Some("\u{FFFC}".into()));
+    let poll_guid = b.s.messages[poll].guid.clone();
+    b.s.messages[poll].balloon_bundle_id = Some(POLLS);
+    let option = |id: &str, text: &str| serde_json::json!({"optionIdentifier": id, "creatorHandle": "+12065550103", "text": text});
+    b.s.messages[poll].payload_data = Some(plists::poll_payload(&serde_json::json!({
+        "item": {"orderedPollOptions": [
+            option("G-1", "Picnic"),
+            option("G-2", "Museum"),
+            option("G-3", "Bowling"),
+        ]}
+    })));
+    for (who, voter, choice, text) in [
+        (avery, "+12065550101", "G-1", "Picnic"),
+        (bram, "+12065550102", "G-2", "Museum"),
+        (me, "me", "G-1", "Picnic"),
+        (bram, "+12065550102", "G-1", "Picnic"),
+    ] {
+        let v = b.push(Some(c), who, Some(format!("Voted for “{text}”")));
+        let m = &mut b.s.messages[v];
+        m.associated_message_guid = Some(poll_guid.clone());
+        m.associated_message_type = 4000;
+        m.balloon_bundle_id = Some(POLLS);
+        m.payload_data = Some(plists::poll_payload(&serde_json::json!({
+            "item": {"votes": [{"participantHandle": voter, "voteOptionIdentifier": choice}]}
+        })));
+    }
 
     b.label(c, "reply", "a reply in a group");
     b.reply(c, bram, &q, "Hi Rowan");

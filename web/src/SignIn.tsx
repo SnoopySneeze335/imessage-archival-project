@@ -28,7 +28,7 @@ function DemoNotice({ status }: { status: AuthStatus }) {
 function Card({ title, children }: { title: string; children: ReactNode }) {
   return (
     <main className="auth">
-      <div className="card">
+      <div className="auth-card" data-testid="auth-card">
         <h1>{title}</h1>
         {children}
       </div>

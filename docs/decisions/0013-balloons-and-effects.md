@@ -48,6 +48,15 @@ they were sent; the newest poll update that reads gives the options. A vote
 (`associated_message_type` 4000) is drawn as its own text, not as a balloon,
 as imessage-database classifies it.
 
+Each option also lists its voters (added in 4c-1, from the 4b-2 review). A
+vote payload names each voter by a `participantHandle`; the vote message it
+came in says who sent it. A vote message you sent shows "You"; one from
+someone else that names a single handle shows the sender's address (names
+arrive in 4d); otherwise the handle as stored. check-render counts voters
+by which of the three named them (`polls.voters_you`, `voters_sender`,
+`voters_payload`, summing to `votes`) and how many payload handles equal
+the sender's address, so the real archive shows what iOS puts there.
+
 **Effects.** Each effect has a name from its style ID (`slam`, `loud`,
 `gentle`, `invisible_ink`; `confetti`, `balloons`, `fireworks`, `lasers`,
 `heart`, `sparkles`, `echo`, `spotlight`, `shooting_star`; `other` for one

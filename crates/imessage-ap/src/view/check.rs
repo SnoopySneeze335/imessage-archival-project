@@ -10,8 +10,8 @@ use rusqlite::Connection;
 use serde::Serialize;
 
 use super::{
-    Body, FEATURES, Item, ReactionTally, Timeline, all_reactions, file_state, load,
-    sender_mismatch, standing_reactions,
+    AttachmentView, Body, FEATURES, Item, Part, ReactionTally, Timeline, all_reactions, file_state,
+    load, sender_mismatch, standing_reactions,
 };
 
 /// What one run found.
@@ -51,6 +51,64 @@ pub struct Details {
     pub reaction_badges: ReactionBadges,
     pub balloons: Balloons,
     pub effects: Effects,
+    pub files: Files,
+}
+
+/// What the app loads for each drawn file (decision 0014). Counted per
+/// attachment drawn in a bubble, per link preview and per sticker reaction.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
+pub struct Files {
+    /// Attachments drawn as parts (`drawn = with_urls + no_file`).
+    pub drawn: usize,
+    pub with_urls: usize,
+    /// Missing, no path or not copied: drawn as a placeholder.
+    pub no_file: usize,
+    /// Of `with_urls`: a thumbnail to draw inline.
+    pub thumb: usize,
+    /// A full-size image to open (`view = view_preview + view_original`).
+    pub view: usize,
+    pub view_preview: usize,
+    /// Opening it reads the original (an image browsers show as it is).
+    pub view_original: usize,
+    /// Something to play (`play = play_converted + play_original`).
+    pub play: usize,
+    pub play_converted: usize,
+    /// Playing reads the original (a video or audio file used as it is).
+    pub play_original: usize,
+    /// Neither shown nor played: offered for download.
+    pub download_only: usize,
+    /// Originals the page may not show (documents, unknown types).
+    pub not_inline: usize,
+    /// Link previews (`balloon:url = with_image + image_missing + no_image`).
+    /// `no_image_other_files` counts those of `no_image` whose message has
+    /// attachments of another kind: images stored without a type iOS names.
+    pub link_previews: ImageTally,
+    /// Sticker reactions drawn (`= with_image + image_missing + no_image`).
+    pub stickers: ImageTally,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
+pub struct ImageTally {
+    pub total: usize,
+    /// An image file to draw.
+    pub with_image: usize,
+    /// An image attachment whose file is not here.
+    pub image_missing: usize,
+    /// No image attachment.
+    pub no_image: usize,
+    /// Of `no_image`: the message has attachments of another kind.
+    pub no_image_other_files: usize,
+}
+
+impl ImageTally {
+    fn add(&mut self, image: Option<&AttachmentView>) {
+        self.total += 1;
+        match image {
+            Some(a) if a.urls.is_some() => self.with_image += 1,
+            Some(_) => self.image_missing += 1,
+            None => self.no_image += 1,
+        }
+    }
 }
 
 /// Link previews (`url`) and app balloons (`app`) by what their stored
@@ -93,6 +151,14 @@ pub struct Polls {
     pub vote_messages: usize,
     /// Votes standing after each voter's latest choice.
     pub votes: usize,
+    /// Those votes by how their voter is named (`votes = voters_you +
+    /// voters_sender + voters_payload`).
+    pub voters_you: usize,
+    pub voters_sender: usize,
+    pub voters_payload: usize,
+    /// Of `voters_sender`, those whose payload handle equals the sender's
+    /// stored address.
+    pub voter_handles_are_addresses: usize,
 }
 
 /// Messages sent with an effect, by name (`other` for one this version does
@@ -376,6 +442,14 @@ pub fn run(db: &Connection, opts: Options) -> Result<Report> {
                     pl.polls += 1;
                     pl.vote_messages += p.vote_messages;
                     pl.votes += p.options.iter().map(|o| o.votes).sum::<usize>();
+                    for v in p.options.iter().flat_map(|o| &o.voters) {
+                        match v.source {
+                            "you" => pl.voters_you += 1,
+                            "sender" => pl.voters_sender += 1,
+                            _ => pl.voters_payload += 1,
+                        }
+                        pl.voter_handles_are_addresses += usize::from(v.handle_is_address);
+                    }
                 }
                 pl.options += p.options.len();
             }
@@ -415,6 +489,54 @@ pub fn run(db: &Connection, opts: Options) -> Result<Report> {
         rb.badges += badges.len();
         rb.blue += badges.values().filter(|&&mine| mine).count();
         rb.gray += badges.values().filter(|&&mine| !mine).count();
+        for r in item.reactions.iter().filter(|r| r.kind == "sticker") {
+            details.files.stickers.add(r.sticker.as_ref());
+        }
+        if let Body::Message {
+            attachments,
+            parts,
+            card,
+            balloon,
+            ..
+        } = &item.body
+        {
+            let fl = &mut details.files;
+            if *balloon == Some("url") {
+                let image = card.as_ref().and_then(|c| c.image.as_ref());
+                let files = card.as_ref().map_or(0, |c| c.files);
+                fl.link_previews.add(image);
+                fl.link_previews.no_image_other_files += usize::from(image.is_none() && files > 0);
+            }
+            for p in parts {
+                let Part::Attachment { index } = p else {
+                    continue;
+                };
+                let Some(a) = attachments.get(*index) else {
+                    continue;
+                };
+                fl.drawn += 1;
+                let Some(u) = &a.urls else {
+                    fl.no_file += 1;
+                    continue;
+                };
+                fl.with_urls += 1;
+                fl.thumb += usize::from(u.thumb.is_some());
+                fl.not_inline += usize::from(!u.inline);
+                match &u.view {
+                    Some(v) if *v == u.original => fl.view_original += 1,
+                    Some(_) => fl.view_preview += 1,
+                    None => {}
+                }
+                match &u.play {
+                    Some(v) if *v == u.original => fl.play_original += 1,
+                    Some(_) => fl.play_converted += 1,
+                    None => {}
+                }
+                fl.view += usize::from(u.view.is_some());
+                fl.play += usize::from(u.play.is_some());
+                fl.download_only += usize::from(u.view.is_none() && u.play.is_none());
+            }
+        }
         let pt = &mut details.parts;
         for r in &item.reactions {
             pt.reactions_drawn += 1;
@@ -839,6 +961,47 @@ pub fn sums(r: &Report) -> Vec<Sum> {
             "problem:balloon_unreadable = url.unreadable + app.unreadable",
             problem("problem:balloon_unreadable"),
             d.balloons.url.unreadable + d.balloons.app.unreadable,
+        ),
+        Sum::new(
+            "files.drawn = with_urls + no_file",
+            d.files.drawn,
+            d.files.with_urls + d.files.no_file,
+        ),
+        Sum::new(
+            "files.with_urls = view + play + download_only",
+            d.files.with_urls,
+            d.files.view + d.files.play + d.files.download_only,
+        ),
+        Sum::new(
+            "files.view = view_preview + view_original",
+            d.files.view,
+            d.files.view_preview + d.files.view_original,
+        ),
+        Sum::new(
+            "files.play = play_converted + play_original",
+            d.files.play,
+            d.files.play_converted + d.files.play_original,
+        ),
+        Sum::new(
+            "balloon:url = files.link_previews by image",
+            feature("balloon:url"),
+            d.files.link_previews.with_image
+                + d.files.link_previews.image_missing
+                + d.files.link_previews.no_image,
+        ),
+        Sum::new(
+            "files.stickers = with_image + image_missing + no_image",
+            d.files.stickers.total,
+            d.files.stickers.with_image
+                + d.files.stickers.image_missing
+                + d.files.stickers.no_image,
+        ),
+        Sum::new(
+            "polls.votes = voters_you + voters_sender + voters_payload",
+            d.balloons.polls.votes,
+            d.balloons.polls.voters_you
+                + d.balloons.polls.voters_sender
+                + d.balloons.polls.voters_payload,
         ),
         Sum::new(
             "app:poll = balloons.polls.polls + updates",

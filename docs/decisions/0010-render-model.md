@@ -64,7 +64,8 @@ Screenshots of it show only invented data.
 
 Kinds the view does not produce yet wait in `view::PENDING`, with the PR
 that adds them (4b-1: edit history, reply quotes, message parts, built in
-decision 0012; 4b-2: link-preview content; 4c: attachment URLs). A PR that builds one moves it into
+decision 0012; 4b-2: link-preview content, decision 0013; 4c-1: attachment
+URLs, decision 0014). The list is empty since 4c-1. A PR that builds one moves it into
 `FEATURES` and adds its demo example in the same change, so the list
 shrinks to zero by the end of Milestone 4.
 

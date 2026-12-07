@@ -102,6 +102,23 @@ export interface Attachment {
   state: FileState;
   sha256: string | null;
   bytes: number | null;
+  /** Where to load the file from; null when there is no file (decision 0014). */
+  urls: FileUrls | null;
+  /** The thumbnail's [width, height], to size the image before it loads. */
+  thumb_size: [number, number] | null;
+}
+
+/**
+ * URLs of an attachment's file. `thumb`, `view` and `play` point at what was
+ * made from the original where something was; `original` is only loaded when
+ * the reader opens or downloads it.
+ */
+export interface FileUrls {
+  thumb: string | null;
+  view: string | null;
+  play: string | null;
+  original: string;
+  inline: boolean;
 }
 
 export interface Reaction {
@@ -110,6 +127,8 @@ export interface Reaction {
   from_me: boolean;
   sender: Handle | null;
   part: number;
+  /** A sticker reaction's image. */
+  sticker: Attachment | null;
 }
 
 /** One part of a message, in iOS's order; reactions and quotes name parts by position. */
@@ -131,8 +150,11 @@ export interface Card {
   /** http(s) only; opened by the reader, never fetched. */
   url: string | null;
   check_in: { state: "expected" | "was_expected" | "checked_in"; at: number } | null;
-  poll: { options: { text: string; votes: number }[]; update: boolean; vote_messages: number } | null;
+  poll: { options: PollOption[]; update: boolean; vote_messages: number } | null;
   read: "content" | "no_payload" | "unreadable" | "empty" | "opaque";
+  /** A link preview's image: an attachment of the message. */
+  image: Attachment | null;
+  files: number;
 }
 
 export type EmptyReason = "no_body" | "body_undecoded" | "blank_text" | "only_hidden_attachments";
@@ -249,4 +271,18 @@ export interface Thread {
 
 export function fetchThread(guid: string, signal?: AbortSignal): Promise<Thread> {
   return request<Thread>(`/api/messages/${encodeURIComponent(guid)}/thread`, { signal });
+}
+
+/** A poll's standing vote: you, or someone's address (names arrive in 4d). */
+export interface Voter {
+  address: string | null;
+  me: boolean;
+  source: "you" | "sender" | "payload";
+  handle_is_address: boolean;
+}
+
+export interface PollOption {
+  text: string;
+  votes: number;
+  voters: Voter[];
 }

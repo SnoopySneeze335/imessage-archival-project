@@ -31,6 +31,7 @@ use crate::{
     archive,
     auth::{self, IpRange, RateLimiter},
     dirs::Dirs,
+    files::{self, Variant},
     userdb,
     view::conversations::{self, Index, WindowError},
 };
@@ -441,11 +442,15 @@ async fn conversation_items(
 ) -> Result<Json<conversations::Window>, ApiError> {
     let window = tokio::task::spawn_blocking(move || {
         if !archive::path(&state.config.dirs).is_file() {
-            return Ok(Err(WindowError::NoSuchConversation));
+            return Ok::<_, anyhow::Error>(Err(WindowError::NoSuchConversation));
         }
         let db = archive::open_read_only(&state.config.dirs)?;
         let index = state.index(&db)?;
-        index.window(&db, &id, q.start, q.end)
+        let mut window = index.window(&db, &id, q.start, q.end)?;
+        if let Ok(w) = &mut window {
+            files::fill_thumb_sizes(&state.config.dirs, w.items.iter_mut().map(|p| &mut p.item));
+        }
+        Ok(window)
     })
     .await
     .map_err(|e| anyhow::anyhow!(e))??;
@@ -471,17 +476,84 @@ async fn message_thread(
 ) -> Result<Json<conversations::Thread>, ApiError> {
     let thread = tokio::task::spawn_blocking(move || {
         if !archive::path(&state.config.dirs).is_file() {
-            return Ok(None);
+            return Ok::<_, anyhow::Error>(None);
         }
         let db = archive::open_read_only(&state.config.dirs)?;
         let index = state.index(&db)?;
-        index.thread(&db, &guid)
+        let mut thread = index.thread(&db, &guid)?;
+        if let Some(t) = &mut thread {
+            let items = t.original.iter_mut().chain(t.replies.iter_mut());
+            files::fill_thumb_sizes(&state.config.dirs, items.map(|l| &mut l.item));
+        }
+        Ok(thread)
     })
     .await
     .map_err(|e| anyhow::anyhow!(e))??;
     thread
         .map(Json)
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "No such message.".into()))
+}
+
+#[derive(Deserialize)]
+struct FileQuery {
+    /// Send the file as a download under its original name.
+    download: Option<String>,
+}
+
+/// One attachment file or something made from it (decision 0014). Range
+/// requests, conditional requests and `HEAD` are answered by `ServeFile`;
+/// Safari needs ranges to play video and audio.
+async fn file(
+    State(state): State<Shared>,
+    UrlPath((sha256, variant)): UrlPath<(String, String)>,
+    Query(q): Query<FileQuery>,
+    req: Request,
+) -> Result<Response, ApiError> {
+    use tower::ServiceExt;
+    let not_found = || ApiError(StatusCode::NOT_FOUND, "No such file.".into());
+    let variant = Variant::parse(&variant).ok_or_else(not_found)?;
+    let resolved = tokio::task::spawn_blocking(move || {
+        if !archive::path(&state.config.dirs).is_file() {
+            return Ok(None);
+        }
+        let db = archive::open_read_only(&state.config.dirs)?;
+        files::resolve(&db, &state.config.dirs, &sha256, variant)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!(e))??
+    .ok_or_else(not_found)?;
+    let mut res = ServeFile::new(&resolved.path)
+        .oneshot(req)
+        .await
+        .map_err(|e| anyhow::anyhow!(e))?
+        .into_response();
+    if res.status() == StatusCode::NOT_FOUND {
+        // Recorded but not on disk: the store was moved or a file deleted.
+        tracing::warn!(
+            original = resolved.original,
+            "a recorded file is not on disk"
+        );
+        return Err(not_found());
+    }
+    let h = res.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(&resolved.content_type)
+            .unwrap_or(HeaderValue::from_static("application/octet-stream")),
+    );
+    let disposition = files::disposition(&resolved, q.download.is_some());
+    if let Ok(v) = HeaderValue::from_str(&disposition) {
+        h.insert(header::CONTENT_DISPOSITION, v);
+    }
+    // The URL names the content by its hash: it never changes.
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=31536000, immutable"),
+    );
+    // Anything not shown inline is sent as `application/octet-stream` with
+    // an attachment disposition, and every response has `nosniff`: a stored
+    // HTML or SVG file never runs as a page of the app.
+    Ok(res)
 }
 
 async fn api_not_found() -> StatusCode {
@@ -545,6 +617,7 @@ pub fn router(state: Shared) -> Router {
         .route("/conversations", get(conversation_list))
         .route("/conversations/{id}/items", get(conversation_items))
         .route("/messages/{guid}/thread", get(message_thread))
+        .route("/files/{sha256}/{variant}", get(file))
         .fallback(api_not_found)
         .layer(middleware::from_fn_with_state(
             state.clone(),
