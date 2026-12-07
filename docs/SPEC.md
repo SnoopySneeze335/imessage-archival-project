@@ -177,7 +177,7 @@ The web app follows the Messages app's layout and conventions, built with its ow
 
 Layout:
 
-- Desktop: a conversation sidebar on the left and the open conversation on the right, as in Messages on macOS.
+- Desktop: a conversation sidebar on the left and the open conversation on the right, as in Messages on macOS; the sidebar can be hidden so the conversation fills the window.
 - Phone: a conversation list that slides into a conversation, as in Messages on iOS; installable to the home screen as a PWA.
 - The sidebar sorts by most recent message or alphabetically, with search at its top.
 - Light and dark mode follow the system, with a manual toggle.
@@ -196,7 +196,7 @@ Conversation view:
 
 Attachments:
 
-- Images show inline and open in a full-screen viewer; videos and voice messages play inline.
+- Images show inline and open in a full-screen viewer; animated GIFs move inline (still with reduced motion); videos and voice messages play inline.
 - Stickers, link previews and other rich messages render from stored data only; nothing is fetched from the internet.
 - A missing file shows a placeholder with its filename and type.
 - Each conversation has a media gallery grouped by month.

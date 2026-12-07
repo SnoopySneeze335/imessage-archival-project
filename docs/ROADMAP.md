@@ -6,7 +6,7 @@ completes them.
 
 ## Next up
 
-1. **Milestone 4: Viewer**: 4c-2a in review; then 4c-2b, 4d.
+1. **Milestone 4: Viewer**: 4c-2b-1 in review; then 4c-2b-2, 4d.
 2. **Milestone 5: Search**.
 
 ## 1. Foundation
@@ -70,7 +70,7 @@ Split into two PRs ([decision 0005](decisions/0005-blobs-and-derivatives.md)).
 
 ## 4. Viewer
 
-Split into seven PRs (4c became 4c-1, 4c-2a and 4c-2b), each ending with something to open and use. Reviews use
+Split into eight PRs (4c became 4c-1, 4c-2a, 4c-2b-1 and 4c-2b-2), each ending with something to open and use. Reviews use
 the demo archive of invented data; real-data checks are counts only
 (`check-render`, `stats`).
 
@@ -131,15 +131,20 @@ the demo archive of invented data; real-data checks are counts only
 - [x] `check-render` counts the viewer's media and ties every conversation's media list to it
 - [x] Spotlight follows its message while the transcript scrolls (4c-1 review)
 - [x] `inspect`: what a backup stores about placed stickers and chat backgrounds, as counts and key names
-- [ ] Check: `check-render --json` on the real archive: the two media sums hold ([notes](reference/README.md#4c-2a-what-the-next-run-should-show))
-- [ ] Check: `inspect` on the Jan 4 backup, counts recorded ([notes](reference/README.md#4c-2a-what-the-next-run-should-show))
+- [ ] Check: `check-render --json` on the real archive: the two media sums hold (not run with 4c-2a; the 4c-2b-1 run checks them, [notes](reference/README.md#4c-2b-1-what-the-next-run-should-show))
+- [x] Check: `inspect` on the Jan 4 backup, counts recorded: 683 placed stickers all carry a position, scale and rotation; 2 background changes with no attachments, 1 chat with a background and no file tied to it (2026-12-07; [notes](reference/README.md#4c-2a-2026-12-07))
 
-**4c-2b: media fixes from the 4c-1 review**
+**4c-2b-1: animated GIFs, typed files, hiding the list** ([decision 0016](decisions/0016-animated-gifs-typed-files.md))
 
-- [ ] Animated GIFs animate inline from an animated derivative on the SSD (count check)
-- [ ] Link-preview images stored without a type are detected at import and drawn (count check)
-- [ ] Placed stickers drawn where they were placed, or a decision record saying the backup does not store it
-- [ ] Chat backgrounds in the details panel, if the backup keeps them
+- [x] Animated GIFs animate inline from an animated derivative on the SSD; still with reduced motion (schema 6)
+- [x] Link-preview images stored without a type are detected at import and drawn
+- [x] The conversation list can be hidden on a desktop, kept in the browser like the theme (4c-2a review)
+- [ ] Check: count check (`ingest`, `stats --json`) against the baseline, then `attachments`, `derive` and `check-render --json` ([notes](reference/README.md#4c-2b-1-what-the-next-run-should-show))
+
+**4c-2b-2: placed stickers**
+
+- [ ] Placed stickers drawn where they were placed, from `sticker_user_info` (schema 7, count check)
+- [ ] Chat backgrounds: a decision record that the backup keeps none to show (one chat names a background, no file is tied to it, no earlier ones are kept)
 
 **4d: names and settings**
 
