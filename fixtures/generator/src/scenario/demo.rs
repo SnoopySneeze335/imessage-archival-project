@@ -38,6 +38,7 @@ const POLLS: &str =
     "com.apple.messages.MSMessageExtensionBalloonPlugin:0000000000:com.apple.messages.Polls";
 const MUSIC_URL: &str = "https://music.example.com/album/ridge-sessions?i=1";
 const PLACE_URL: &str = "https://maps.example.com/?q=Ridge+Loop+Trailhead";
+const PHOTO_LINK_URL: &str = "https://photos.example.org/ridge-loop-autumn";
 
 /// A tiny invented PDF (one blank page).
 const PDF: &[u8] = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 72 72]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
@@ -398,6 +399,52 @@ fn kinds_chat(b: &mut Builder) {
             ("album", "Ridge Sessions".into()),
         ],
     ));
+
+    b.label(
+        c,
+        "link_preview:content",
+        "a link preview with its image, stored as an attachment of the message",
+    );
+    let i = b.push(Some(c), me, Some(PHOTO_LINK_URL.into()));
+    b.s.messages[i].balloon_bundle_id = Some(URL_BALLOON);
+    b.s.messages[i].payload_data = Some(plists::rich_link(
+        PHOTO_LINK_URL,
+        "Ridge Loop in autumn",
+        "imageMetadata",
+        &[],
+    ));
+    b.add_file(
+        i,
+        "preview.png",
+        "image/png",
+        "public.png",
+        Some(png(9)),
+        true,
+        false,
+    );
+
+    b.label(
+        c,
+        "link_preview:content",
+        "a link preview whose image has no type: drawn without it, counted",
+    );
+    let i = b.push(Some(c), rowan, Some(PHOTO_LINK_URL.into()));
+    b.s.messages[i].balloon_bundle_id = Some(URL_BALLOON);
+    b.s.messages[i].payload_data = Some(plists::rich_link(
+        PHOTO_LINK_URL,
+        "Ridge Loop in winter",
+        "imageMetadata",
+        &[],
+    ));
+    b.add_file(
+        i,
+        "8F3C2A.pluginPayloadAttachment",
+        "application/octet-stream",
+        "dyn.ah62d4rv4ge8043a",
+        Some(png(10)),
+        true,
+        false,
+    );
 
     b.label(c, "link_preview:content", "a place shared from Maps");
     let i = b.push(Some(c), me, Some(PLACE_URL.into()));

@@ -10,6 +10,7 @@ pub mod backup;
 pub mod blobs;
 pub mod derive;
 pub mod dirs;
+pub mod files;
 pub mod ingest;
 pub mod media;
 pub mod server;

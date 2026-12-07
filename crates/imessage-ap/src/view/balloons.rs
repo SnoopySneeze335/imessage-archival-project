@@ -41,6 +41,12 @@ pub struct Card {
     pub url: Option<String>,
     pub check_in: Option<CheckIn>,
     pub poll: Option<PollView>,
+    /// A link preview's image: the message's first image attachment (iOS
+    /// stores preview images and icons as attachments of the message).
+    pub image: Option<super::AttachmentView>,
+    /// Attachments the balloon message has, shown or hidden (a link
+    /// preview's image and icon are stored as attachments).
+    pub files: usize,
     /// How the payload was read: `content`, `no_payload`, `unreadable`,
     /// `empty` or `opaque` (see [`Outcome`]).
     pub read: &'static str,
@@ -235,6 +241,8 @@ fn empty(kind: &'static str) -> Card {
         url: None,
         check_in: None,
         poll: None,
+        image: None,
+        files: 0,
         read: "content",
     }
 }

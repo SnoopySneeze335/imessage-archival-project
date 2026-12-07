@@ -270,6 +270,30 @@ fn check_render_prints_counts_and_guids_only() {
         (2, 3, 0, 2)
     );
     assert_eq!(report.problems["problem:balloon_unreadable"].count, 1);
+    // What the app loads (decision 0014): every drawn file but the missing
+    // ones has URLs; previews and conversions before originals.
+    let fl = &report.details.files;
+    assert!(fl.drawn > 0 && fl.no_file >= 2, "{fl:?}");
+    assert!(
+        fl.thumb > 0 && fl.view_preview >= 1 && fl.view_original >= 1,
+        "{fl:?}"
+    );
+    assert!(fl.play_converted >= 2 && fl.play_original >= 1, "{fl:?}");
+    assert!(fl.download_only >= 1 && fl.not_inline >= 1, "{fl:?}");
+    assert_eq!(
+        (
+            fl.link_previews.with_image,
+            fl.link_previews.no_image_other_files
+        ),
+        (1, 1),
+        "{fl:?}"
+    );
+    assert_eq!(
+        (fl.stickers.total, fl.stickers.with_image),
+        (1, 1),
+        "{fl:?}"
+    );
+    assert!(PENDING.is_empty(), "{PENDING:?}");
     // Every named effect has an example.
     let fx = &report.details.effects;
     assert_eq!(fx.bubble.len(), 4, "{fx:?}");

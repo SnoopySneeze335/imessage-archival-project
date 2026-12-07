@@ -122,6 +122,10 @@ pub const FEATURES: &[(&str, &str)] = &[
     ("media:audio", "An audio file browsers play as it is"),
     ("media:sticker", "A sticker"),
     ("media:other", "Any other file, offered for download"),
+    (
+        "attachment:url",
+        "A file the app can load: thumbnail, preview, playback and original URLs (originals only when opened)",
+    ),
     // Attachment file states.
     ("file:ok", "The file and everything made from it are ready"),
     (
@@ -236,10 +240,7 @@ pub const FEATURES: &[(&str, &str)] = &[
 
 /// Labels not produced yet: the milestone that adds each. That PR adds its
 /// [`FEATURES`] entry and demo example and removes it from here.
-pub const PENDING: &[(&str, &str)] = &[(
-    "attachment:url",
-    "4c: thumbnail, preview and original URLs for each attachment",
-)];
+pub const PENDING: &[(&str, &str)] = &[];
 
 /// Labels that exist in the demo data but cannot sit in a conversation: the
 /// coverage test looks for them anywhere.
@@ -367,6 +368,30 @@ pub struct AttachmentView {
     pub state: &'static str,
     pub sha256: Option<String>,
     pub bytes: Option<i64>,
+    /// Where the app loads the file from; `None` when there is no file.
+    pub urls: Option<FileUrls>,
+    /// The thumbnail's width and height in pixels, so the app can size the
+    /// image before it loads. Filled by the server, never by check-render.
+    pub thumb_size: Option<[u32; 2]>,
+}
+
+/// URLs of an attachment's file and what was made from it (decision 0014).
+/// The UI draws from `thumb`, shows `view` full screen and plays `play`;
+/// none of these reads the original unless no copy was made. `original`
+/// is only loaded when the reader opens or downloads it.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct FileUrls {
+    /// A small WebP image, for images and videos.
+    pub thumb: Option<String>,
+    /// The full-size image to show: the preview, or the original for an
+    /// image browsers show as it is.
+    pub view: Option<String>,
+    /// What a video or audio player plays.
+    pub play: Option<String>,
+    /// The file as it came from the backup.
+    pub original: String,
+    /// The original may be shown in the page; otherwise it only downloads.
+    pub inline: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -378,6 +403,8 @@ pub struct ReactionView {
     pub sender: Option<HandleView>,
     /// Which part of the message it is on.
     pub part: i64,
+    /// The sticker's image, for a sticker reaction.
+    pub sticker: Option<AttachmentView>,
 }
 
 /// One timeline item.
@@ -944,6 +971,77 @@ pub(crate) fn file_state(
     }
 }
 
+/// The URL of `variant` (`thumb`, `preview`, `video`, `audio` or
+/// `original`) of the file with `sha256`. The server's `/api/files` route.
+pub fn file_url(sha256: &str, variant: &str) -> String {
+    format!("/api/files/{sha256}/{variant}")
+}
+
+/// MIME types an original may be shown as in the page. Anything else (a
+/// document, an HTML or SVG file, an unknown type) is only downloaded.
+pub fn inline_mime(mime: Option<&str>) -> bool {
+    mime.is_some_and(|m| {
+        matches!(
+            m.to_ascii_lowercase().as_str(),
+            "image/jpeg"
+                | "image/jpg"
+                | "image/png"
+                | "image/gif"
+                | "image/webp"
+                | "image/heic"
+                | "image/heif"
+                | "video/mp4"
+                | "video/quicktime"
+                | "video/x-m4v"
+                | "audio/mp4"
+                | "audio/x-m4a"
+                | "audio/m4a"
+                | "audio/aac"
+                | "audio/mpeg"
+                | "audio/mp3"
+                | "audio/wav"
+                | "audio/x-wav"
+        )
+    })
+}
+
+/// A derivative row, as `load_attachments` reads it: kind and status.
+pub(crate) type Derivative = (String, String);
+
+/// The URLs for a file of media kind `media` (`web_image`, `image`,
+/// `video`, `voice`, `audio`, `other`), from the derivatives made from it.
+/// Only finished derivatives are used; while one is pending or failed the
+/// reader still gets the original for that use, if it can be shown.
+pub(crate) fn file_urls(
+    sha256: &str,
+    media: &str,
+    mime: Option<&str>,
+    derivatives: &[Derivative],
+) -> FileUrls {
+    let done = |kind: &str| derivatives.iter().any(|(k, s)| k == kind && s == "done");
+    let original = file_url(sha256, "original");
+    let inline = inline_mime(mime) || matches!(media, "web_image" | "audio");
+    let url = |v: &str| Some(file_url(sha256, v));
+    let thumb = if done("thumb") { url("thumb") } else { None };
+    let (view, play) = match media {
+        "web_image" => (url("original"), None),
+        "image" | "sticker" if done("preview") => (url("preview"), None),
+        "image" | "sticker" if inline => (url("original"), None),
+        "video" if done("video") => (None, url("video")),
+        "video" if inline => (None, url("original")),
+        "voice" if done("audio") => (None, url("audio")),
+        "audio" => (None, url("original")),
+        _ => (None, None),
+    };
+    FileUrls {
+        thumb,
+        view,
+        play,
+        original,
+        inline,
+    }
+}
+
 /// Attachments by message id, in attachment id order, each with whether
 /// iOS hides it.
 fn load_attachments(
@@ -953,7 +1051,8 @@ fn load_attachments(
     let mut stmt = db.prepare_cached(&format!(
         "SELECT ma.message_id, a.guid, a.transfer_name, a.mime_type, a.uti, a.is_sticker,
                 a.hide_attachment, a.sha256, a.missing, a.total_bytes, b.media_kind,
-                (SELECT group_concat(d.status) FROM derivative d WHERE d.sha256 = a.sha256)
+                (SELECT group_concat(d.kind || ':' || d.status) FROM derivative d
+                 WHERE d.sha256 = a.sha256)
          FROM message_attachment ma
          JOIN attachment a ON a.id = ma.attachment_id
          LEFT JOIN blob b ON b.sha256 = a.sha256
@@ -972,10 +1071,16 @@ fn load_attachments(
         let sha256: Option<String> = r.get(7)?;
         let missing: Option<String> = r.get(8)?;
         let blob_kind: Option<String> = r.get(10)?;
-        let derivs: Vec<String> = r
+        let derivs: Vec<Derivative> = r
             .get::<_, Option<String>>(11)?
-            .map(|s| s.split(',').map(str::to_owned).collect())
+            .map(|s| {
+                s.split(',')
+                    .filter_map(|d| d.split_once(':'))
+                    .map(|(k, s)| (k.to_owned(), s.to_owned()))
+                    .collect()
+            })
             .unwrap_or_default();
+        let statuses: Vec<String> = derivs.iter().map(|(_, s)| s.clone()).collect();
         let media = if sticker {
             "sticker"
         } else {
@@ -987,14 +1092,26 @@ fn load_attachments(
                 })
                 .as_str()
         };
+        let state = file_state(missing.as_deref(), sha256.as_deref(), &statuses);
+        // A file is there to load unless the record has none.
+        let urls = match (state, sha256.as_deref()) {
+            ("missing" | "no_path" | "not_copied", _) | (_, None) => None,
+            (_, Some(h)) => {
+                // A sticker is drawn as the image it is.
+                let kind = blob_kind.as_deref().unwrap_or(media);
+                Some(file_urls(h, kind, mime.as_deref(), &derivs))
+            }
+        };
         let view = AttachmentView {
             guid: r.get(1)?,
             name,
             mime_type: mime,
             media,
-            state: file_state(missing.as_deref(), sha256.as_deref(), &derivs),
+            state,
             sha256,
             bytes: r.get(9)?,
+            urls,
+            thumb_size: None,
         };
         out.entry(r.get(0)?).or_default().push((view, hidden));
     }
@@ -1010,6 +1127,10 @@ pub(crate) struct RawReaction {
     removal: bool,
     from_me: bool,
     sender: Option<HandleView>,
+    /// The reaction message, so a sticker can find its image.
+    message_id: i64,
+    /// A sticker reaction's image (filled for windows, not for tallies).
+    sticker: Option<AttachmentView>,
 }
 
 /// A reaction whose "from me" flag disagrees with its sender: from me with a
@@ -1044,7 +1165,7 @@ fn load_reactions(db: &Connection, guids: &[&str]) -> Result<HashMap<String, Vec
     }
     let mut stmt = db.prepare_cached(&format!(
         "SELECT r.target_guid, r.target_part, r.kind, r.emoji, r.is_removal, m.is_from_me,
-                m.sender_handle_id, h.address
+                m.sender_handle_id, h.address, m.id
          FROM reaction r
          JOIN message m ON m.id = r.message_id
          LEFT JOIN handle h ON h.id = m.sender_handle_id
@@ -1061,7 +1182,33 @@ fn load_reactions(db: &Connection, guids: &[&str]) -> Result<HashMap<String, Vec
             removal: r.get(4)?,
             from_me: r.get(5)?,
             sender: handle_view(r.get(6)?, r.get(7)?),
+            message_id: r.get(8)?,
+            sticker: None,
         });
+    }
+    // Sticker reactions carry their image as an attachment of the reaction
+    // message: the first one with a file.
+    let stickers: Vec<i64> = out
+        .values()
+        .flatten()
+        .filter(|r| reaction_kind(r.kind) == Some("sticker") && !r.removal)
+        .map(|r| r.message_id)
+        .collect();
+    if !stickers.is_empty() {
+        let mut files = HashMap::new();
+        for chunk in stickers.chunks(CHUNK) {
+            files.extend(load_attachments(db, chunk)?);
+        }
+        for r in out.values_mut().flatten() {
+            if let Some(list) = files.get(&r.message_id) {
+                r.sticker = list
+                    .iter()
+                    .map(|(a, _)| a)
+                    .find(|a| a.urls.is_some())
+                    .or_else(|| list.first().map(|(a, _)| a))
+                    .cloned();
+            }
+        }
     }
     Ok(out)
 }
@@ -1162,6 +1309,7 @@ pub(crate) fn standing_reactions(raw: Vec<RawReaction>) -> (Vec<ReactionView>, R
             from_me: r.from_me,
             sender: r.sender,
             part: r.part,
+            sticker: r.sticker,
         };
         match pos {
             // Stickers stack; tapbacks replace.
@@ -1184,7 +1332,7 @@ pub(crate) fn all_reactions(db: &Connection) -> Result<Vec<ReactionGroup>> {
     let mut stmt = db.prepare(
         "SELECT r.target_guid, r.target_part, r.kind, r.emoji, r.is_removal, m.is_from_me,
                 m.sender_handle_id, h.address,
-                EXISTS (SELECT 1 FROM message t WHERE t.guid = r.target_guid)
+                EXISTS (SELECT 1 FROM message t WHERE t.guid = r.target_guid), m.id
          FROM reaction r
          JOIN message m ON m.id = r.message_id
          LEFT JOIN handle h ON h.id = m.sender_handle_id
@@ -1202,6 +1350,8 @@ pub(crate) fn all_reactions(db: &Connection) -> Result<Vec<ReactionGroup>> {
             removal: r.get(4)?,
             from_me: r.get(5)?,
             sender: handle_view(r.get(6)?, r.get(7)?),
+            message_id: r.get(9)?,
+            sticker: None,
         };
         if last.as_deref() != Some(target.as_str()) {
             out.push((target.clone(), r.get(8)?, Vec::new()));
@@ -1342,6 +1492,20 @@ fn build(
                 if outcome == balloons::Outcome::Unreadable {
                     f.push("problem:balloon_unreadable");
                 }
+                card.files = attachments.len();
+                if balloon == Some("url") {
+                    // The first image, preferring one whose file is here.
+                    let images = || {
+                        attachments
+                            .iter()
+                            .map(|(a, _)| a)
+                            .filter(|a| matches!(a.media, "web_image" | "image"))
+                    };
+                    card.image = images()
+                        .find(|a| a.urls.is_some())
+                        .or_else(|| images().next())
+                        .cloned();
+                }
                 Box::new(card)
             });
             // Attachment placeholders (U+FFFC) beyond the attachment records:
@@ -1375,6 +1539,9 @@ fn build(
             for a in &visible {
                 f.push(media_label(a.media));
                 f.push(state_label(a.state));
+            }
+            if visible.iter().any(|a| a.urls.is_some()) {
+                f.push("attachment:url");
             }
             if row.audio {
                 f.push("audio_message");
@@ -1679,9 +1846,51 @@ mod tests {
                 state: "ok",
                 sha256: None,
                 bytes: None,
+                urls: None,
+                thumb_size: None,
             },
             hidden,
         )
+    }
+
+    #[test]
+    fn urls_prefer_derived_files() {
+        let h = "ab".repeat(32);
+        let d = |k: &str, s: &str| (k.to_owned(), s.to_owned());
+        let u = file_urls(
+            &h,
+            "image",
+            Some("image/heic"),
+            &[d("thumb", "done"), d("preview", "done")],
+        );
+        assert_eq!(u.thumb, Some(file_url(&h, "thumb")));
+        assert_eq!(u.view, Some(file_url(&h, "preview")));
+        assert_eq!(u.play, None);
+        // A preview not done yet: the original, which Safari can show.
+        let u = file_urls(
+            &h,
+            "image",
+            Some("image/heic"),
+            &[d("thumb", "done"), d("preview", "pending")],
+        );
+        assert_eq!(u.view, Some(u.original.clone()));
+        // A JPEG is shown as it is; a video plays its conversion.
+        let u = file_urls(&h, "web_image", Some("image/jpeg"), &[d("thumb", "done")]);
+        assert_eq!(u.view, Some(u.original.clone()));
+        let u = file_urls(
+            &h,
+            "video",
+            Some("video/quicktime"),
+            &[d("thumb", "done"), d("video", "done")],
+        );
+        assert_eq!(u.play, Some(file_url(&h, "video")));
+        assert_eq!(u.view, None);
+        let u = file_urls(&h, "voice", Some("audio/x-caf"), &[d("audio", "done")]);
+        assert_eq!(u.play, Some(file_url(&h, "audio")));
+        assert_eq!((u.thumb, u.inline), (None, false));
+        // A document: download only.
+        let u = file_urls(&h, "other", Some("application/pdf"), &[]);
+        assert_eq!((u.view, u.play, u.inline), (None, None, false));
     }
 
     #[test]
@@ -1751,6 +1960,8 @@ mod tests {
                 id,
                 address: String::new(),
             }),
+            message_id: 0,
+            sticker: None,
         }
     }
 
