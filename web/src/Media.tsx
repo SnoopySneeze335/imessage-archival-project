@@ -14,6 +14,7 @@ import { Paperclip } from "./icons";
 const MAX_W = 240;
 const MAX_H = 300;
 const STICKER_MAX = 120;
+const VIDEO_MIN_W = 180;
 
 const STATE_NOTES: Partial<Record<Attachment["state"], string>> = {
   missing: "Not in the backup",
@@ -32,7 +33,9 @@ export function isVisual(a: Attachment): boolean {
 export function drawnSize(a: Attachment, max = MAX_W): [number, number] {
   const [w, h] = a.thumb_size ?? [max, Math.round((max * 3) / 4)];
   const limit = a.media === "sticker" ? STICKER_MAX : max;
-  const k = Math.min(1, limit / w, (a.media === "sticker" ? STICKER_MAX : MAX_H) / h);
+  let k = Math.min(1, limit / w, (a.media === "sticker" ? STICKER_MAX : MAX_H) / h);
+  // A video's controls need room: never narrower than VIDEO_MIN_W.
+  if (a.media === "video") k = Math.max(k, Math.min(VIDEO_MIN_W / w, MAX_H / h));
   return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
 }
 
