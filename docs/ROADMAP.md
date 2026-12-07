@@ -6,7 +6,7 @@ completes them.
 
 ## Next up
 
-1. **Milestone 4: Viewer**: 4b-2 in review; then 4c, 4d.
+1. **Milestone 4: Viewer**: 4c-1 in review; then 4c-2, 4d.
 2. **Milestone 5: Search**.
 
 ## 1. Foundation
@@ -114,7 +114,7 @@ the demo archive of invented data; real-data checks are counts only
 - [x] Bubble and screen effects, drawn locally: Replay, invisible ink tapped open, nothing with "reduce motion"
 - [x] `view::PENDING` 4b-2 entries built, with demo examples; check-render counts balloons by kind and how their payload was read, and effects by name
 - [x] 4b-1 review fixes: the reaction list is drawn above every message (Playwright checks it is topmost); a tapback badge is blue only when one of its reactions is yours; check-render counts reactions by side and any whose "from me" disagrees with their sender
-- [ ] Check: `check-render --json` on the real archive: every sum holds, `reaction_badges.sender_mismatch` 0 ([notes](reference/README.md#4b-2-what-the-next-run-should-show))
+- [x] Check: `check-render --json` on the real archive: every sum holds, `reaction_badges.sender_mismatch` 0: 15,921 drawn reactions in 15,042 badges (6,079 blue, 8,963 gray), 3,009 of them had been drawn blue by mistake; 2,480 link previews, 1,935 app balloons, 1 poll with 4 votes, 96 effects (2026-12-06; [notes](reference/README.md#4b-2-2026-12-06))
 
 **4c: attachments**
 

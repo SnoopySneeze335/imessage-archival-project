@@ -345,3 +345,35 @@ the number of votes that carried the Polls bundle ID.
 - **Effects.** `details.effects.bubble` and `.screen` count effects by name;
   each sums to `effect:bubble` or `effect:screen`. A name `other` means a
   style ID this version does not name.
+
+### 4b-2 (2026-12-06)
+
+Run with the 4b-2 image (PR #14). Which messages are items did not change:
+371,159 messages = 355,107 items + 16,052 reactions, 883 conversations, 0
+render errors. The shared output held the totals and the new 4b-2 details;
+every identity below was recomputed from those counts and holds.
+
+- **Badge colour.** The 15,921 drawn reactions are 112 `mine_on_mine` +
+  6,089 `mine_on_theirs` + 6,711 `theirs_on_mine` + 3,009
+  `theirs_on_theirs`. They make 15,042 badges = 6,079 blue + 8,963 gray.
+  `sender_mismatch` and `sender_mismatch_rows` are both 0 (and
+  `problem:reaction_sender_mismatch` is 0), so the 4b-1 bug was only in the
+  colour: 3,009 reactions on other people's messages were drawn blue.
+- **Link previews.** `balloon:url` 2,480 = 2,386 `link_preview:content` +
+  94 `link_preview:url_only`. The 94 are 48 `no_payload` + 6 `unreadable` +
+  40 `empty`, and `problem:balloon_unreadable` is 6. By kind: 2,299 `link`,
+  122 `place`, 46 `app_store`, 7 `music`, 6 `collaboration`.
+- **App balloons.** `balloon:app` 1,935 = 1,856 `app:content` + 79
+  `app:no_content`. The 79 are 77 `opaque` (the 77 Digital Touch cards) + 1
+  `no_payload` + 1 `empty`; none unreadable. By kind: 1,529 `app`, 248
+  `fitness`, 77 `digital_touch`, 44 `find_my`, 13 `slideshow`, 12
+  `apple_pay`, 11 `check_in`, 1 `poll`. No handwriting.
+- **Polls.** 1 poll (`app:poll` 1) with 2 options and 0 updates; 4 vote
+  messages, all read (`votes` 4, `poll_vote` 4).
+- **Effects.** `effect:bubble` 38 = 27 `slam` + 6 `invisible_ink` + 3
+  `loud` + 2 `gentle`. `effect:screen` 58 = 24 `echo` + 17 `lasers` + 7
+  `confetti` + 4 `balloons` + 4 `fireworks` + 1 `sparkles` + 1 `spotlight`.
+  No `other`.
+
+4b-1's `balloon:app` was not recorded, so the drop by the 4 poll votes
+that 4b-2 predicted cannot be confirmed from these notes.
