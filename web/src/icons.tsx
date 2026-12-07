@@ -88,3 +88,13 @@ export function Play() {
     </Icon>
   );
 }
+
+/** Lucide's "panel-left": shows or hides the conversation list. */
+export function PanelLeft() {
+  return (
+    <Icon>
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M9 3v18" />
+    </Icon>
+  );
+}

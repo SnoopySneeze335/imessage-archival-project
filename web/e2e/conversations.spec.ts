@@ -175,6 +175,38 @@ test("theme: light, dark and back to the system", async ({ page }, info) => {
   expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBeUndefined();
 });
 
+test("desktop: the list hides so the conversation fills the window, and stays hidden", async ({ page }, info) => {
+  test.skip(isPhone(info), "desktop layout only");
+  await signIn(page, server.url);
+  await row(page, "All message kinds (group)").click();
+  const view = page.getByTestId("conversation");
+  const list = page.getByTestId("conversation-list");
+  await expect(view).toBeVisible();
+  const before = (await view.boundingBox())!.width;
+
+  await page.getByTestId("sidebar-hide").click();
+  await expect(list).toBeHidden();
+  const width = page.viewportSize()!.width;
+  await expect.poll(async () => (await view.boundingBox())!.width).toBeGreaterThan(before);
+  expect((await view.boundingBox())!.width).toBeGreaterThan(width - 4);
+  await shot(page, info, "sidebar-hidden");
+
+  // Kept in this browser across a reload, like the theme.
+  await page.reload();
+  await expect(view).toBeVisible();
+  await expect(list).toBeHidden();
+
+  // With no conversation open, the button is still there to bring it back.
+  await page.goto(server.url);
+  await expect(page.getByTestId("sidebar-show")).toBeVisible();
+  await page.getByTestId("sidebar-show").click();
+  await expect(list).toBeVisible();
+  await row(page, "All message kinds (group)").click();
+  await expect(page.getByTestId("sidebar-show")).toHaveCount(0);
+  await page.reload();
+  await expect(list).toBeVisible();
+});
+
 test("phone: the list slides into a conversation and Back returns", async ({ page }, info) => {
   test.skip(!isPhone(info), "phone layout only");
   await signIn(page, server.url);
@@ -193,6 +225,14 @@ test("phone: the list slides into a conversation and Back returns", async ({ pag
   await expect(view).toBeInViewport();
   await page.getByRole("button", { name: "Back to conversations" }).click();
   await expect(list).toBeInViewport();
+  // A list hidden on a desktop has no effect here, and there is no button.
+  await page.evaluate(() => localStorage.setItem("imessage-ap.sidebar", "hidden"));
+  await page.reload();
+  await expect(list).toBeInViewport();
+  await expect(page.getByTestId("sidebar-hide")).toBeHidden();
+  await row(page, "All message kinds (group)").click();
+  await expect(view).toBeInViewport();
+  await expect(page.getByTestId("sidebar-show")).toHaveCount(0);
 });
 
 /** The transcript line holding a bubble with exactly `text`. */
@@ -468,7 +508,7 @@ test("link previews, app balloons and effects, from stored data only", async ({ 
   expect(others).toEqual([]);
 });
 
-test("reduced motion: no Replay", async ({ page }) => {
+test("reduced motion: no Replay, and GIFs hold still", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await signIn(page, server.url);
   await row(page, "All message kinds").click();
@@ -476,6 +516,33 @@ test("reduced motion: no Replay", async ({ page }) => {
   const slam = lineWith(page, "We made it to the top");
   await expect(slam.getByTestId("effect-note")).toContainText("Sent with Slam");
   await expect(slam.getByRole("button", { name: "Replay" })).toBeHidden();
+  await scrollUpTo(page, "▶ attachment:animated: an animated GIF, moving inline from its animated copy (still with reduce motion)");
+  const gif = page.getByRole("button", { name: "Open trail-dance.gif" }).locator("img");
+  await expect(gif).toHaveJSProperty("complete", true);
+  expect(await gif.evaluate((i: HTMLImageElement) => i.currentSrc)).toMatch(/\/thumb$/);
+});
+
+test("animated GIFs move inline from their animated copy; still GIFs keep the thumbnail", async ({ page }, info) => {
+  const others = recordOrigins(page, server.url);
+  const files: string[] = [];
+  page.on("request", (r) => {
+    const m = /\/api\/files\/[0-9a-f]{64}\/(\w+)/.exec(r.url());
+    if (m?.[1]) files.push(m[1]);
+  });
+  await signIn(page, server.url);
+  await row(page, "All message kinds").click();
+  await scrollUpTo(page, "▶ attachment:animated: an animated GIF, moving inline from its animated copy (still with reduce motion)");
+  const gif = page.getByRole("button", { name: "Open trail-dance.gif" }).locator("img");
+  await expect(gif).toHaveJSProperty("complete", true);
+  expect(await gif.evaluate((i: HTMLImageElement) => i.currentSrc)).toMatch(/\/anim$/);
+  expect(await gif.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
+  const still = page.getByRole("button", { name: "Open still.gif" }).locator("img");
+  await expect(still).toHaveAttribute("src", /\/thumb$/);
+  await shot(page, info, "media-gifs");
+  // Drawing them read no original.
+  expect(files).toContain("anim");
+  expect(files).not.toContain("original");
+  expect(others).toEqual([]);
 });
 
 test("attachments: thumbnails inline, originals only when opened", async ({ page }, info) => {
@@ -576,10 +643,11 @@ test("stickers and link previews draw their images from the archive", async ({ p
   await scrollUpTo(page, "Ridge Loop in autumn");
   const typed = page.getByTestId("card").filter({ hasText: "Ridge Loop in autumn" });
   await expect(typed.getByTestId("card-image")).toHaveAttribute("src", /\/thumb$/);
-  // An image iOS stored without a type is not drawn; the card keeps its glyph.
+  // An image iOS stored without a type was typed by its bytes at import
+  // (decision 0016) and is drawn like any other.
   await scrollUpTo(page, "Ridge Loop in winter");
   const untyped = page.getByTestId("card").filter({ hasText: "Ridge Loop in winter" });
-  await expect(untyped.getByTestId("card-image")).toHaveCount(0);
+  await expect(untyped.getByTestId("card-image")).toHaveAttribute("src", /\/thumb$/);
   await shot(page, info, "media-cards");
   expect(others).toEqual([]);
 });

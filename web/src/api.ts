@@ -117,6 +117,9 @@ export interface FileUrls {
   thumb: string | null;
   view: string | null;
   play: string | null;
+  /** An animated GIF's animated copy, drawn inline instead of `thumb`
+   *  unless the reader asks for reduced motion (decision 0016). */
+  anim: string | null;
   original: string;
   inline: boolean;
 }

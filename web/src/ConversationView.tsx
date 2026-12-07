@@ -14,6 +14,7 @@ import {
   type Placed,
 } from "./api";
 import { Bubble } from "./Bubble";
+import { ShowList } from "./sidebar";
 import { ThreadPanel } from "./ThreadPanel";
 import { conversationTitle, formatAddress, separatorTime } from "./format";
 import { ArrowDown, ChevronLeft } from "./icons";
@@ -57,9 +58,18 @@ interface Props {
   focus?: number | null;
   /** Opens an item in another conversation. */
   onJump: (to: Located) => void;
+  /** Shows the hidden conversation list (desktop); null while it is shown. */
+  onShowList?: (() => void) | null;
 }
 
-export function ConversationView({ conversation, onBack, onSignedOut, focus = null, onJump }: Props) {
+export function ConversationView({
+  conversation,
+  onBack,
+  onSignedOut,
+  focus = null,
+  onJump,
+  onShowList = null,
+}: Props) {
   const { id, group } = conversation;
   const total = conversation.items;
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -253,6 +263,7 @@ export function ConversationView({ conversation, onBack, onSignedOut, focus = nu
             <ChevronLeft />
             <span>Back</span>
           </button>
+          {onShowList && <ShowList onShow={onShowList} />}
           <button
             type="button"
             className="conversation-title"

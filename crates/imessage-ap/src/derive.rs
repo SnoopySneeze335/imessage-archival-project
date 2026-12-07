@@ -209,6 +209,7 @@ pub fn run(dirs: &Dirs, opts: &Options) -> Result<Summary> {
         started = counts.files_started,
         made = counts.total(|k| k.made),
         original = counts.total(|k| k.original),
+        still = counts.total(|k| k.still),
         failed = counts.total(|k| k.failed),
         pending = counts.total(|k| k.pending_at_end),
         interrupted,

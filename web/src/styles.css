@@ -228,6 +228,38 @@ button.secondary {
   }
 }
 
+/* Hiding the list (desktop only): the open conversation fills the window.
+   The choice is kept in the browser (sidebar.tsx). Phones ignore it. */
+.sidebar-toggle {
+  display: flex;
+  align-items: center;
+  background: transparent;
+  color: var(--accent);
+  padding: 0.3rem;
+}
+
+.sidebar-toggle.floating {
+  position: absolute;
+  top: max(0.6rem, env(safe-area-inset-top));
+  left: 0.75rem;
+  z-index: 2;
+}
+
+@media (min-width: 48rem) {
+  .messages[data-sidebar="hidden"] {
+    grid-template-columns: 1fr;
+  }
+  .messages[data-sidebar="hidden"] .list-pane {
+    display: none;
+  }
+}
+
+@media (max-width: 47.99rem) {
+  .sidebar-toggle {
+    display: none !important;
+  }
+}
+
 /* ---- Conversation list ---- */
 
 .sidebar-head {
@@ -237,6 +269,7 @@ button.secondary {
   background: var(--bg);
   padding: max(0.75rem, env(safe-area-inset-top)) 1rem 0.5rem;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.6rem;
 }
 
@@ -256,6 +289,17 @@ button.secondary {
   display: flex;
   align-items: center;
   gap: 0.25rem;
+}
+
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.search-row .search {
+  flex: 1;
+  min-width: 0;
 }
 
 .theme-select {
@@ -1260,6 +1304,10 @@ a.balloon-card:focus-visible .balloon-card-title {
   background: var(--gray-bubble);
   cursor: zoom-in;
   line-height: 0;
+}
+
+.media-thumb picture {
+  display: contents;
 }
 
 .media-thumb img {

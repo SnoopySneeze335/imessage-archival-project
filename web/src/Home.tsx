@@ -4,6 +4,7 @@ import { ConversationList } from "./ConversationList";
 import { ConversationView } from "./ConversationView";
 import { useRoute } from "./route";
 import { InsecureNotice } from "./SignIn";
+import { ShowList, useSidebar } from "./sidebar";
 import { useTheme } from "./theme";
 
 /** The signed-in app: the conversation list beside (or, on a phone, before)
@@ -13,6 +14,8 @@ export function Home({ onSignedOut }: { onSignedOut: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useRoute();
   const [theme, setTheme] = useTheme();
+  // Desktop only: the list can be hidden so the conversation fills the window.
+  const [sidebar, setSidebar] = useSidebar();
   // An item to show once its conversation opens (from a thread elsewhere).
   const [focus, setFocus] = useState<{ conversation: string; index: number } | null>(null);
   const jump = useCallback(
@@ -50,7 +53,11 @@ export function Home({ onSignedOut }: { onSignedOut: () => void }) {
   const conversation = list?.conversations.find((c) => c.id === open) ?? null;
 
   return (
-    <div className="messages" data-view={conversation ? "conversation" : "list"}>
+    <div
+      className="messages"
+      data-view={conversation ? "conversation" : "list"}
+      data-sidebar={sidebar ? "shown" : "hidden"}
+    >
       <div className="pane list-pane">
         <ConversationList
           conversations={list?.conversations ?? []}
@@ -59,6 +66,7 @@ export function Home({ onSignedOut }: { onSignedOut: () => void }) {
           theme={theme}
           onTheme={setTheme}
           onSignOut={out}
+          onHide={() => setSidebar(false)}
         />
         {error && (
           <p className="error pad" role="alert">
@@ -88,11 +96,15 @@ export function Home({ onSignedOut }: { onSignedOut: () => void }) {
             onSignedOut={onSignedOut}
             focus={focus?.conversation === conversation.id ? focus.index : null}
             onJump={jump}
+            onShowList={sidebar ? null : () => setSidebar(true)}
           />
         ) : (
-          <p className="muted nothing-open">
-            {list && open ? "That conversation is not in the archive." : "Choose a conversation."}
-          </p>
+          <>
+            {!sidebar && <ShowList onShow={() => setSidebar(true)} floating />}
+            <p className="muted nothing-open">
+              {list && open ? "That conversation is not in the archive." : "Choose a conversation."}
+            </p>
+          </>
         )}
       </main>
     </div>
