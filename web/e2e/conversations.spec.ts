@@ -387,6 +387,23 @@ test("link previews, app balloons and effects, from stored data only", async ({ 
   await shot(page, info, "effect-confetti");
   await expect(page.getByTestId("screen-effect")).toBeHidden({ timeout: 6000 });
 
+  // Spotlight lights the message it was sent with, not the middle of the page.
+  await scrollUpTo(page, "This one has spotlight");
+  const lit = lineWith(page, "This one has spotlight");
+  await lit.getByRole("button", { name: "Replay" }).click();
+  const fx = page.getByTestId("screen-effect");
+  await expect(fx).toHaveClass(/fx-spotlight/);
+  const centre = await fx.evaluate((el) => {
+    const st = (el as HTMLElement).style;
+    return { x: parseFloat(st.getPropertyValue("--fx-x")), y: parseFloat(st.getPropertyValue("--fx-y")) };
+  });
+  const box = await lit.getByTestId("bubble").boundingBox();
+  if (!box) throw new Error("no bubble box");
+  expect(Math.abs(centre.x - (box.x + box.width / 2))).toBeLessThan(3);
+  expect(Math.abs(centre.y - (box.y + box.height / 2))).toBeLessThan(3);
+  await shot(page, info, "effect-spotlight");
+  await expect(fx).toBeHidden({ timeout: 6000 });
+
   // Invisible ink stays hidden until tapped.
   await scrollUpTo(page, "Surprise: the cabin is booked");
   const ink = lineWith(page, "Surprise: the cabin is booked").getByTestId("bubble");

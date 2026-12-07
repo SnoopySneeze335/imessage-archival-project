@@ -62,8 +62,39 @@ function particles(name: string, text: string | null): ReactNode {
   ));
 }
 
+/** Where on screen the message sits, in px: Spotlight lights it. */
+interface Spot {
+  x: number;
+  y: number;
+  r: number;
+}
+
+/** The centre and size of the bubbles in the message line holding `el`. */
+function spotOf(el: Element): Spot | null {
+  const line = el.closest('[data-testid="bubble-line"]');
+  const bubbles = line ? Array.from(line.querySelectorAll('[data-testid="bubble"]')) : [];
+  if (bubbles.length === 0) return null;
+  const boxes = bubbles.map((b) => b.getBoundingClientRect());
+  const left = Math.min(...boxes.map((b) => b.left));
+  const right = Math.max(...boxes.map((b) => b.right));
+  const top = Math.min(...boxes.map((b) => b.top));
+  const bottom = Math.max(...boxes.map((b) => b.bottom));
+  const r = Math.hypot(right - left, bottom - top) / 2 + 16;
+  return { x: (left + right) / 2, y: (top + bottom) / 2, r };
+}
+
 /** A screen effect played over the whole page once, then removed. */
-function ScreenEffect({ name, text, onDone }: { name: string; text: string | null; onDone: () => void }) {
+function ScreenEffect({
+  name,
+  text,
+  spot,
+  onDone,
+}: {
+  name: string;
+  text: string | null;
+  spot: Spot | null;
+  onDone: () => void;
+}) {
   const done = useRef(onDone);
   done.current = onDone;
   useEffect(() => {
@@ -71,7 +102,16 @@ function ScreenEffect({ name, text, onDone }: { name: string; text: string | nul
     return () => window.clearTimeout(t);
   }, []);
   return createPortal(
-    <div className={`fx-screen fx-${name}`} data-testid="screen-effect" aria-hidden="true">
+    <div
+      className={`fx-screen fx-${name}`}
+      data-testid="screen-effect"
+      aria-hidden="true"
+      style={
+        spot
+          ? ({ "--fx-x": `${spot.x}px`, "--fx-y": `${spot.y}px`, "--fx-r": `${spot.r}px` } as CSSProperties)
+          : undefined
+      }
+    >
       {particles(name, text)}
     </div>,
     document.body,
@@ -92,6 +132,7 @@ export function EffectNote({
   onReplayBubble: () => void;
 }) {
   const [playing, setPlaying] = useState(0);
+  const [spot, setSpot] = useState<Spot | null>(null);
   const label = EFFECT_NAMES[name];
   return (
     <span className="effect-note" data-testid="effect-note">
@@ -105,7 +146,10 @@ export function EffectNote({
             onClick={(e) => {
               e.stopPropagation();
               if (isBubbleEffect(name)) onReplayBubble();
-              else setPlaying((p) => p + 1);
+              else {
+                setSpot(spotOf(e.currentTarget));
+                setPlaying((p) => p + 1);
+              }
             }}
           >
             Replay
@@ -113,7 +157,7 @@ export function EffectNote({
         </span>
       )}
       {playing > 0 && !isBubbleEffect(name) && (
-        <ScreenEffect key={playing} name={name} text={text} onDone={() => setPlaying(0)} />
+        <ScreenEffect key={playing} name={name} text={text} spot={spot} onDone={() => setPlaying(0)} />
       )}
     </span>
   );

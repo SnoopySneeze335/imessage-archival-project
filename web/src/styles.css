@@ -1182,7 +1182,12 @@ a.balloon-card:focus-visible .balloon-card-title {
 }
 
 .fx-spotlight {
-  background: radial-gradient(circle at 50% 55%, transparent 0 7rem, rgb(0 0 0 / 0.75) 9rem);
+  /* Centred on the message it was sent with (set by Effects.tsx). */
+  background: radial-gradient(
+    circle at var(--fx-x, 50%) var(--fx-y, 55%),
+    transparent 0 var(--fx-r, 7rem),
+    rgb(0 0 0 / 0.75) calc(var(--fx-r, 7rem) + 2rem)
+  );
   animation: fx-fade 3s ease both;
 }
 
