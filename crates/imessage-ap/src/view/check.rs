@@ -93,6 +93,14 @@ pub struct Polls {
     pub vote_messages: usize,
     /// Votes standing after each voter's latest choice.
     pub votes: usize,
+    /// Those votes by how their voter is named (`votes = voters_you +
+    /// voters_sender + voters_payload`).
+    pub voters_you: usize,
+    pub voters_sender: usize,
+    pub voters_payload: usize,
+    /// Of `voters_sender`, those whose payload handle equals the sender's
+    /// stored address.
+    pub voter_handles_are_addresses: usize,
 }
 
 /// Messages sent with an effect, by name (`other` for one this version does
@@ -376,6 +384,14 @@ pub fn run(db: &Connection, opts: Options) -> Result<Report> {
                     pl.polls += 1;
                     pl.vote_messages += p.vote_messages;
                     pl.votes += p.options.iter().map(|o| o.votes).sum::<usize>();
+                    for v in p.options.iter().flat_map(|o| &o.voters) {
+                        match v.source {
+                            "you" => pl.voters_you += 1,
+                            "sender" => pl.voters_sender += 1,
+                            _ => pl.voters_payload += 1,
+                        }
+                        pl.voter_handles_are_addresses += usize::from(v.handle_is_address);
+                    }
                 }
                 pl.options += p.options.len();
             }
@@ -839,6 +855,13 @@ pub fn sums(r: &Report) -> Vec<Sum> {
             "problem:balloon_unreadable = url.unreadable + app.unreadable",
             problem("problem:balloon_unreadable"),
             d.balloons.url.unreadable + d.balloons.app.unreadable,
+        ),
+        Sum::new(
+            "polls.votes = voters_you + voters_sender + voters_payload",
+            d.balloons.polls.votes,
+            d.balloons.polls.voters_you
+                + d.balloons.polls.voters_sender
+                + d.balloons.polls.voters_payload,
         ),
         Sum::new(
             "app:poll = balloons.polls.polls + updates",

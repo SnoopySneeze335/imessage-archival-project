@@ -988,6 +988,7 @@ a.balloon-card:focus-visible .balloon-card-title {
 .poll-option {
   position: relative;
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 0.5rem;
   padding: 0.3rem 0.55rem;
@@ -1005,8 +1006,16 @@ a.balloon-card:focus-visible .balloon-card-title {
 }
 
 .poll-text,
-.poll-votes {
+.poll-votes,
+.poll-voters {
   position: relative;
+}
+
+.poll-voters {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
 }
 
 .poll-votes {

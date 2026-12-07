@@ -255,7 +255,19 @@ fn check_render_prints_counts_and_guids_only() {
             bl.polls.vote_messages,
             bl.polls.votes
         ),
-        (1, 3, 2, 2)
+        (2, 6, 6, 5)
+    );
+    // Voters: you twice; Rowan, Avery and Bram from the vote message's
+    // sender. Avery's and Bram's payload handles are their addresses;
+    // Rowan's is not. Bram's changed vote counts once.
+    assert_eq!(
+        (
+            bl.polls.voters_you,
+            bl.polls.voters_sender,
+            bl.polls.voters_payload,
+            bl.polls.voter_handles_are_addresses
+        ),
+        (2, 3, 0, 2)
     );
     assert_eq!(report.problems["problem:balloon_unreadable"].count, 1);
     // Every named effect has an example.

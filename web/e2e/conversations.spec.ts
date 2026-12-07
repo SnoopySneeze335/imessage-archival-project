@@ -207,8 +207,20 @@ function lineWith(page: Page, text: string) {
 async function scrollUpTo(page: Page, text: string) {
   const transcript = page.getByTestId("transcript");
   const target = transcript.getByText(text, { exact: true }).first();
-  for (let i = 0; i < 80 && (await target.count()) === 0; i++) {
-    await transcript.evaluate((el) => el.scrollBy(0, -500));
+  // The virtualized list redraws when a window of items loads, which can
+  // detach the element just found: look again until it holds still.
+  for (let i = 0; i < 80; i++) {
+    if ((await target.count()) > 0) {
+      try {
+        await target.scrollIntoViewIfNeeded({ timeout: 2000 });
+        await page.waitForTimeout(100);
+        if ((await target.count()) > 0) return target;
+      } catch {
+        // Detached mid-scroll; try again.
+      }
+    } else {
+      await transcript.evaluate((el) => el.scrollBy(0, -500));
+    }
     await page.waitForTimeout(60);
   }
   await target.scrollIntoViewIfNeeded();
@@ -390,6 +402,11 @@ test("link previews, app balloons and effects, from stored data only", async ({ 
   await expect(poll.locator("li")).toHaveCount(3);
   await expect(poll.locator("li").first()).toContainText("Saturday");
   await expect(poll.locator("li").first().locator(".poll-votes")).toHaveText("2");
+  // Who voted for what: Rowan's address and you; nobody on the others.
+  const voters = poll.locator("li").first().getByTestId("poll-voters");
+  await expect(voters).toContainText("You");
+  await expect(voters).toContainText(", ");
+  await expect(poll.locator("li").nth(1).getByTestId("poll-voters")).toHaveCount(0);
   await scrollUpTo(page, "Check In");
   await expect(page.locator('[data-testid="card"][data-kind="check_in"]')).toContainText("Expected around");
   await scrollUpTo(page, "$12 sent");

@@ -634,14 +634,15 @@ fn load_chunk(db: &Connection, ids: &[i64], context: bool) -> Result<Vec<Item>> 
 }
 
 /// A poll's update payloads and vote payloads, each oldest first.
-type PollMessages = (Vec<Vec<u8>>, Vec<Vec<u8>>);
+type PollMessages = (Vec<Vec<u8>>, Vec<balloons::VoteMessage>);
 
 /// A poll's later updates and its votes, as payloads in the order they were
 /// sent. They sit in the poll's own chat and name it in
 /// `associated_message_guid` (bare, or with a `p:N/` prefix as reactions do).
 fn poll_messages(db: &Connection, id: i64, guid: &str) -> Result<PollMessages> {
     let mut stmt = db.prepare_cached(
-        "SELECT m.id, m.associated_message_type FROM message m
+        "SELECT m.id, m.associated_message_type, m.is_from_me, h.address FROM message m
+         LEFT JOIN handle h ON h.id = m.sender_handle_id
          WHERE m.chat_id = (SELECT chat_id FROM message WHERE id = ?1)
            AND m.id <> ?1
            AND (m.associated_message_guid = ?2
@@ -649,22 +650,36 @@ fn poll_messages(db: &Connection, id: i64, guid: &str) -> Result<PollMessages> {
                     instr(m.associated_message_guid, '/') + 1) = ?2))
          ORDER BY m.sent_at, m.id",
     )?;
-    let found: Vec<(i64, bool)> = stmt
+    type Found = (i64, bool, bool, Option<String>);
+    let found: Vec<Found> = stmt
         .query_map(rusqlite::params![id, guid], |r| {
-            Ok((r.get(0)?, r.get::<_, Option<i64>>(1)? == Some(4000)))
+            Ok((
+                r.get(0)?,
+                r.get::<_, Option<i64>>(1)? == Some(4000),
+                r.get(2)?,
+                r.get(3)?,
+            ))
         })?
         .collect::<Result<_, _>>()?;
     if found.is_empty() {
         return Ok(Default::default());
     }
-    let ids: Vec<i64> = found.iter().map(|(i, _)| *i).collect();
+    let ids: Vec<i64> = found.iter().map(|f| f.0).collect();
     let mut blobs: HashMap<i64, Vec<u8>> = current_versions(db, &ids, "payload_data")?
         .into_iter()
         .collect();
     let (mut updates, mut votes) = (Vec::new(), Vec::new());
-    for (i, vote) in found {
-        if let Some(b) = blobs.remove(&i) {
-            if vote { votes.push(b) } else { updates.push(b) }
+    for (i, vote, from_me, sender) in found {
+        if let Some(payload) = blobs.remove(&i) {
+            if vote {
+                votes.push(balloons::VoteMessage {
+                    payload,
+                    from_me,
+                    sender,
+                })
+            } else {
+                updates.push(payload)
+            }
         }
     }
     Ok((updates, votes))
@@ -681,7 +696,7 @@ struct Context {
     payload: Option<Vec<u8>>,
     /// For a poll: later poll payloads and vote payloads, oldest first.
     poll_updates: Vec<Vec<u8>>,
-    poll_votes: Vec<Vec<u8>>,
+    poll_votes: Vec<balloons::VoteMessage>,
 }
 
 /// The part a reply names: `reply_to_part` is `part:start:length` (or just

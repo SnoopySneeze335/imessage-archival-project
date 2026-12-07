@@ -2,7 +2,7 @@
 // stored payload (decision 0013). Nothing is fetched: a link opens in a new
 // tab only when the reader taps it, and preview images wait for 4c.
 import type { Card } from "./api";
-import { cardTime } from "./format";
+import { cardTime, formatAddress } from "./format";
 
 const KIND_GLYPH: Record<string, string> = {
   link: "🔗",
@@ -65,6 +65,11 @@ function Poll({ poll }: { poll: NonNullable<Card["poll"]> }) {
           <span className="poll-bar" style={{ width: total ? `${(100 * o.votes) / total}%` : "0%" }} />
           <span className="poll-text">{o.text}</span>
           {!poll.update && <span className="poll-votes">{o.votes}</span>}
+          {!poll.update && o.voters.length > 0 && (
+            <span className="poll-voters" data-testid="poll-voters">
+              {o.voters.map((v) => (v.me ? "You" : v.address ? formatAddress(v.address) : "Someone")).join(", ")}
+            </span>
+          )}
         </li>
       ))}
     </ol>

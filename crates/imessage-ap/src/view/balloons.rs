@@ -3,12 +3,12 @@
 //! with imessage-database's own parsers; nothing is fetched, and a URL is
 //! only passed on for the reader to open when it is `http` or `https`.
 
-use std::io::Cursor;
+use std::{collections::HashMap, io::Cursor};
 
 use imessage_database::{
     message_types::{
         app::{AppMessage, CheckInKind},
-        polls::Poll,
+        polls::{Poll, PollOption as CratePollOption},
         url::URLMessage,
         variants::{BalloonProvider, URLOverride},
     },
@@ -68,6 +68,33 @@ pub struct PollView {
 pub struct PollOption {
     pub text: String,
     pub votes: usize,
+    /// Who chose this option, in the order their votes counted.
+    pub voters: Vec<Voter>,
+}
+
+/// One person's standing vote. The payload names each voter by a
+/// `participantHandle`; the vote message it came in says who sent it.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Voter {
+    /// The address to show (names arrive in 4d), or `None` for you.
+    pub address: Option<String>,
+    pub me: bool,
+    /// How the voter was named: `you` (a vote message you sent), `sender`
+    /// (the address of the person who sent the vote message) or `payload`
+    /// (the handle as the payload gives it, when the message names no
+    /// single sender).
+    pub source: &'static str,
+    /// Whether the payload's handle is the sender's address as stored.
+    pub handle_is_address: bool,
+}
+
+/// A vote message: its payload, and who sent it.
+#[derive(Debug, Clone, Default)]
+pub struct VoteMessage {
+    pub payload: Vec<u8>,
+    pub from_me: bool,
+    /// The sender's address, for votes from someone else.
+    pub sender: Option<String>,
 }
 
 /// How much of a payload became the card.
@@ -232,7 +259,7 @@ pub fn card(
     payload: Option<&[u8]>,
     text: Option<&str>,
     updates: &[Vec<u8>],
-    votes: &[Vec<u8>],
+    votes: &[VoteMessage],
 ) -> (Card, Outcome) {
     let kind = kind_of(bundle);
     let (mut card, outcome) = match kind {
@@ -359,7 +386,7 @@ fn app(kind: &'static str, bundle: &str, bytes: &[u8]) -> (Card, Outcome) {
     (card, Outcome::Content)
 }
 
-fn poll(bytes: &[u8], updates: &[Vec<u8>], votes: &[Vec<u8>]) -> (Card, Outcome) {
+fn poll(bytes: &[u8], updates: &[Vec<u8>], votes: &[VoteMessage]) -> (Card, Outcome) {
     let fail = (empty("poll"), Outcome::Unreadable);
     let Some(raw) = read_plist(bytes) else {
         return fail;
@@ -377,11 +404,68 @@ fn poll(bytes: &[u8], updates: &[Vec<u8>], votes: &[Vec<u8>]) -> (Card, Outcome)
         p = u;
     }
     let mut counted = 0;
+    // Who each payload handle is, from the latest vote message naming it.
+    let mut who: HashMap<String, Voter> = HashMap::new();
     for v in votes {
-        if let Some(v) = read_plist(v)
-            && p.count_votes(&v).is_ok()
-        {
-            counted += 1;
+        let Some(value) = read_plist(&v.payload) else {
+            continue;
+        };
+        // The same payload counted on an empty copy of the poll gives the
+        // handles this one message names.
+        let mut one = Poll {
+            options: p
+                .options
+                .keys()
+                .map(|k| {
+                    (
+                        k.clone(),
+                        CratePollOption {
+                            text: String::new(),
+                            creator: String::new(),
+                            votes: Vec::new(),
+                        },
+                    )
+                })
+                .collect(),
+            order: Vec::new(),
+        };
+        if p.count_votes(&value).is_err() || one.count_votes(&value).is_err() {
+            continue;
+        }
+        counted += 1;
+        let mut handles: Vec<String> = one
+            .options
+            .into_values()
+            .flat_map(|o| o.votes.into_iter().map(|v| v.voter))
+            .collect();
+        handles.sort();
+        handles.dedup();
+        let single = handles.len() == 1;
+        for h in handles {
+            let voter = if v.from_me {
+                Voter {
+                    address: None,
+                    me: true,
+                    source: "you",
+                    handle_is_address: false,
+                }
+            } else {
+                match (&v.sender, single) {
+                    (Some(a), true) => Voter {
+                        handle_is_address: *a == h,
+                        address: Some(a.clone()),
+                        me: false,
+                        source: "sender",
+                    },
+                    _ => Voter {
+                        address: Some(h.clone()),
+                        me: false,
+                        source: "payload",
+                        handle_is_address: false,
+                    },
+                }
+            };
+            who.insert(h, voter);
         }
     }
     let options = p
@@ -391,6 +475,18 @@ fn poll(bytes: &[u8], updates: &[Vec<u8>], votes: &[Vec<u8>]) -> (Card, Outcome)
         .map(|o| PollOption {
             text: clean(Some(&o.text), TITLE_CHARS).unwrap_or_default(),
             votes: o.votes.len(),
+            voters: o
+                .votes
+                .iter()
+                .map(|v| {
+                    who.get(&v.voter).cloned().unwrap_or(Voter {
+                        address: Some(v.voter.clone()),
+                        me: false,
+                        source: "payload",
+                        handle_is_address: false,
+                    })
+                })
+                .collect(),
         })
         .collect();
     let card = Card {

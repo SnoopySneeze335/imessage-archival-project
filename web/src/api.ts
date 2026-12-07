@@ -131,7 +131,7 @@ export interface Card {
   /** http(s) only; opened by the reader, never fetched. */
   url: string | null;
   check_in: { state: "expected" | "was_expected" | "checked_in"; at: number } | null;
-  poll: { options: { text: string; votes: number }[]; update: boolean; vote_messages: number } | null;
+  poll: { options: PollOption[]; update: boolean; vote_messages: number } | null;
   read: "content" | "no_payload" | "unreadable" | "empty" | "opaque";
 }
 
@@ -249,4 +249,18 @@ export interface Thread {
 
 export function fetchThread(guid: string, signal?: AbortSignal): Promise<Thread> {
   return request<Thread>(`/api/messages/${encodeURIComponent(guid)}/thread`, { signal });
+}
+
+/** A poll's standing vote: you, or someone's address (names arrive in 4d). */
+export interface Voter {
+  address: string | null;
+  me: boolean;
+  source: "you" | "sender" | "payload";
+  handle_is_address: boolean;
+}
+
+export interface PollOption {
+  text: string;
+  votes: number;
+  voters: Voter[];
 }
