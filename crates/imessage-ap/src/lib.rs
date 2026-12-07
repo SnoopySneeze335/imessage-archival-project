@@ -12,6 +12,7 @@ pub mod derive;
 pub mod dirs;
 pub mod files;
 pub mod ingest;
+pub mod inspect;
 pub mod media;
 pub mod server;
 pub mod stats;

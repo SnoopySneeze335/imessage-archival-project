@@ -6,7 +6,7 @@ completes them.
 
 ## Next up
 
-1. **Milestone 4: Viewer**: 4c-1 in review; then 4c-2, 4d.
+1. **Milestone 4: Viewer**: 4c-2a in review; then 4c-2b, 4d.
 2. **Milestone 5: Search**.
 
 ## 1. Foundation
@@ -70,7 +70,7 @@ Split into two PRs ([decision 0005](decisions/0005-blobs-and-derivatives.md)).
 
 ## 4. Viewer
 
-Split into six PRs (4c became 4c-1 and 4c-2), each ending with something to open and use. Reviews use
+Split into seven PRs (4c became 4c-1, 4c-2a and 4c-2b), each ending with something to open and use. Reviews use
 the demo archive of invented data; real-data checks are counts only
 (`check-render`, `stats`).
 
@@ -122,12 +122,24 @@ the demo archive of invented data; real-data checks are counts only
 - [x] `/api/files/{sha256}/{variant}`: thumbnails, previews and conversions before originals, range requests, immutable caching, documents only download
 - [x] Inline images (sized from their thumbnails), video and audio (nothing loads before Play); a full-screen view of one image; sticker reactions and link previews draw their images
 - [x] Missing-file placeholders with name and type; `view::PENDING` empty; check-render counts what each drawn file loads
-- [ ] Check: `check-render --json` on the real archive: every sum holds, `files.no_file` matches the missing visible files ([notes](reference/README.md#4c-1-what-the-next-run-should-show))
+- [x] Check: `check-render --json` on the real archive: every sum holds, `files.no_file` 40 = the 38 missing + 2 no-path visible files drawn as parts; 2,374 of 2,480 link previews have only untyped files (2026-12-06; [notes](reference/README.md#4c-1-2026-12-06))
 
-**4c-2: viewer and gallery**
+**4c-2a: viewer and gallery** ([decision 0015](decisions/0015-viewer-gallery-inspect.md))
 
-- [ ] Full-screen viewer: move through a conversation's media, zoom, download, show in conversation
-- [ ] Media gallery by month
+- [x] Full-screen viewer: move through a conversation's media, zoom, download, show in conversation; a click outside the photo closes it (4c-1 review)
+- [x] Media gallery by month, in a details panel opened from the conversation title, with the participants
+- [x] `check-render` counts the viewer's media and ties every conversation's media list to it
+- [x] Spotlight follows its message while the transcript scrolls (4c-1 review)
+- [x] `inspect`: what a backup stores about placed stickers and chat backgrounds, as counts and key names
+- [ ] Check: `check-render --json` on the real archive: the two media sums hold ([notes](reference/README.md#4c-2a-what-the-next-run-should-show))
+- [ ] Check: `inspect` on the Jan 4 backup, counts recorded ([notes](reference/README.md#4c-2a-what-the-next-run-should-show))
+
+**4c-2b: media fixes from the 4c-1 review**
+
+- [ ] Animated GIFs animate inline from an animated derivative on the SSD (count check)
+- [ ] Link-preview images stored without a type are detected at import and drawn (count check)
+- [ ] Placed stickers drawn where they were placed, or a decision record saying the backup does not store it
+- [ ] Chat backgrounds in the details panel, if the backup keeps them
 
 **4d: names and settings**
 

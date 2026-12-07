@@ -123,6 +123,14 @@ enum Command {
         #[command(flatten)]
         dirs: DirArgs,
     },
+    /// Look at what a backup stores about placed stickers and chat
+    /// backgrounds, read-only. Prints JSON with counts, Apple's key names and
+    /// numeric ranges only: no text, names, addresses, file names or GUIDs.
+    Inspect {
+        /// Backup folder (the one containing Manifest.db).
+        #[arg(long)]
+        backup: PathBuf,
+    },
     /// Run every message through the view the web app draws from, and print
     /// counts per kind and state, with GUIDs for problems. Prints no message
     /// content, names or addresses.
@@ -393,6 +401,11 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 "archive.db is at schema version {}",
                 imessage_ap::archive::schema_version()
             );
+            Ok(())
+        }
+        Command::Inspect { backup } => {
+            let report = imessage_ap::inspect::run(&backup)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(())
         }
         Command::CheckRender {

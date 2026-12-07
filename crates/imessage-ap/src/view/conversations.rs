@@ -9,11 +9,13 @@
 //! of bubbles starts and ends, and where a time separator goes.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use rusqlite::Connection;
 use serde::Serialize;
 
+use super::media::{self, MediaEntry};
 use super::{Body, Item, REPLIES_WHERE, Timeline, load};
 
 /// The id of the conversation that holds messages in no chat.
@@ -39,6 +41,9 @@ pub struct Index {
     /// Message id → its conversation and position there (the first, for an
     /// item in several).
     positions: HashMap<i64, (Option<i64>, usize)>,
+    /// Each conversation's photos and videos, read the first time its
+    /// viewer or gallery asks (decision 0015).
+    media: Mutex<HashMap<String, Arc<Vec<MediaEntry>>>>,
 }
 
 /// Most replies one thread request returns.
@@ -187,6 +192,7 @@ impl Index {
             timeline,
             chats,
             positions,
+            media: Mutex::new(HashMap::new()),
         })
     }
 
@@ -205,6 +211,32 @@ impl Index {
         }
         let id: i64 = id.parse().ok()?;
         self.timeline.chats.get(&id).map(Vec::as_slice)
+    }
+
+    /// A conversation's photos and videos, oldest first; `None` for no such
+    /// conversation. Kept until the archive changes, like the index.
+    pub fn media(&self, db: &Connection, id: &str) -> Result<Option<Arc<Vec<MediaEntry>>>> {
+        let Some(ids) = self.ids(id) else {
+            return Ok(None);
+        };
+        if let Some(m) = self.media.lock().expect("media cache").get(id) {
+            return Ok(Some(m.clone()));
+        }
+        let list = Arc::new(media::list(db, ids)?);
+        self.media
+            .lock()
+            .expect("media cache")
+            .insert(id.to_owned(), list.clone());
+        Ok(Some(list))
+    }
+
+    /// Every listed conversation's id, as the list and windows name them.
+    pub fn conversation_ids(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.timeline.chats.keys().map(i64::to_string).collect();
+        if !self.timeline.unfiled.is_empty() {
+            out.push(UNFILED.to_owned());
+        }
+        out
     }
 
     /// The conversation list, newest first.

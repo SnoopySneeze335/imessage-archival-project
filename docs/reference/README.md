@@ -408,3 +408,70 @@ every 4b-2 count stays the same. `view::PENDING` is empty, and
   many of the voters named by their message's sender have a payload handle
   equal to that sender's address, which shows what iOS stores as
   `participantHandle`.
+
+### 4c-1 (2026-12-06)
+
+Run with the 4c-1 image (PR #15). Which messages are items did not change:
+371,159 messages = 355,107 items + 16,052 reactions, 883 conversations, 0
+render errors; `file:no_record` 19 and `balloon:url` 2,480 as before. The
+shared output held the totals, the file labels and `details.files`; every
+identity below was recomputed from those counts and holds.
+
+- **Files.** 17,854 attachments drawn as parts = 17,814 with URLs + 40
+  with no file, and the 40 are `file:missing` 38 + `file:no_path` 2. Of the
+  17,981 visible files (17,932 ok + 47 missing + 2 no path), 127 are not
+  drawn as parts, 9 of them missing: a link-preview or app-balloon message
+  is one card part, so its files are not parts. So `no_file` matches the
+  missing visible files drawn as parts, as predicted.
+- **What each file loads.** 17,814 = 16,123 to view + 1,515 to play + 176
+  download only. View: 5,902 previews + 10,221 originals (photos browsers
+  show as they are). Play: 1,488 through a `video` or `audio` variant + 27
+  originals. The 1,488 include the videos derive marked `original` (no
+  conversion needed): their `video` variant serves the blob, so they read
+  the original when played but are counted as converted; the 27 are audio
+  files and videos with no `video` derivative. 17,501 have a thumbnail.
+  353 originals are not sent inline (documents, unknown types and formats
+  browsers cannot show); `media:other` is 179.
+- **Link previews.** 2,480 = 1 with an image + 0 missing + 2,479 with no
+  image attachment, and 2,374 of those 2,479 have attachments typed `other`.
+  Decision 0014 expected this: iOS stores preview images untyped
+  (`.pluginPayloadAttachment`), so they need their type detected at import
+  (4c-2).
+- **Sticker reactions.** All 681 drawn sticker reactions have their image.
+- **Poll voters.** 4 votes = 1 by you + 3 named by their sender + 0 by the
+  payload alone. All 3 payload handles equal the sender's address, so iOS
+  stores the voter's own address as `participantHandle`.
+
+### 4c-2a: what the next run should show
+
+4c-2a ([decision 0015](../decisions/0015-viewer-gallery-inspect.md)) adds
+the viewer's media list. Which messages are items does not change: 371,159
+= 355,107 + 16,052, 883 conversations, 0 render errors, and every 4c-1
+count stays the same.
+
+- **Media.** `details.media.gallery` = `images` + `videos`: the photos with
+  a full-screen view and the videos with something to play, among the
+  attachments drawn as parts. It should be a little under `files.view` +
+  the videos in `files.play` (about 16,000 to 17,500), since sticker parts
+  and voice and audio files are left out. `media.listed` (every
+  conversation's list, read the way the app reads it) must equal
+  `media.in_conversations` (the same set, counted once per conversation an
+  item is in, so at least `gallery`).
+
+`inspect` is new and prints counts and Apple's key names only. What to look
+at:
+
+- **Stickers.** `messages` = `archived_as_reactions` + `archived_as_items`.
+  Stickers drawn as separate messages are the `archived_as_items`; how many
+  of them name a target (`items_naming_a_target`, `by_target_form`) and
+  which keys `sticker_user_info`, `attribution_info` and
+  `message_summary_info` hold (position, scale or rotation would show as
+  numeric keys with ranges) decide whether 4c-2b can place them on the
+  bubble.
+- **Backgrounds.** `changed_events` and `removed_events` should match
+  check-render's `event:background_changed` and `event:background_removed`.
+  `changed_events_with_attachments` and `event_attachment_files_in_backup`
+  say whether each change kept its picture; `background_folders` and its
+  `subfolders_by_files` say whether the backup holds background files and
+  whether a chat keeps more than one; `chat_properties.keys` shows how a
+  chat names its current background.

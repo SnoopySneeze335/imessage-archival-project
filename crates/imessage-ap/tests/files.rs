@@ -301,3 +301,70 @@ async fn unknown_files_and_variants_are_not_found() {
         assert_eq!(res.status(), StatusCode::NOT_FOUND, "{uri}");
     }
 }
+
+/// The viewer's and gallery's list (decision 0015) holds exactly the
+/// photos and videos the conversation draws with something to show, in
+/// order, each pointing at its item.
+#[tokio::test]
+async fn media_list_matches_the_drawn_photos_and_videos() {
+    let app = demo_app().await;
+    let res = get(&app, "/api/conversations", None).await;
+    let list: Value = serde_json::from_slice(&body(res).await).unwrap();
+    let id = list["conversations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["title"] == "All message kinds")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let res = get(&app, &format!("/api/conversations/{id}/media"), None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let m: Value = serde_json::from_slice(&body(res).await).unwrap();
+    let media = m["media"].as_array().unwrap();
+    assert_eq!(m["total"].as_u64().unwrap() as usize, media.len());
+
+    let expected: Vec<String> = kinds_attachments(&app)
+        .await
+        .iter()
+        .filter(|a| {
+            !a["urls"].is_null()
+                && match a["media"].as_str().unwrap() {
+                    "web_image" | "image" => !a["urls"]["view"].is_null(),
+                    "video" => !a["urls"]["play"].is_null(),
+                    _ => false,
+                }
+        })
+        .filter(|a| a["name"] != "preview.png")
+        .map(|a| a["guid"].as_str().unwrap().to_owned())
+        .collect();
+    let got: Vec<String> = media
+        .iter()
+        .map(|e| e["guid"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(got, expected);
+    assert!(media.iter().any(|e| e["media"] == "video"));
+    assert!(media.iter().all(|e| e["media"] != "sticker"));
+    // Positions only grow, and each points at an item that holds the file.
+    let indexes: Vec<u64> = media.iter().map(|e| e["index"].as_u64().unwrap()).collect();
+    assert!(indexes.windows(2).all(|w| w[0] <= w[1]));
+    let first = &media[0];
+    let i = first["index"].as_u64().unwrap();
+    let res = get(
+        &app,
+        &format!("/api/conversations/{id}/items?start={i}&end={}", i + 1),
+        None,
+    )
+    .await;
+    let w: Value = serde_json::from_slice(&body(res).await).unwrap();
+    let held = w["items"][0]["body"]["attachments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["guid"] == first["guid"]);
+    assert!(held);
+
+    let res = get(&app, "/api/conversations/999999/media", None).await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}

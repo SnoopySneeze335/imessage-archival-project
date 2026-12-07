@@ -3,12 +3,23 @@
 // opens at its newest message and scrolls to any point (decision 0011).
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ApiError, fetchItems, type Conversation, type Located, type Placed } from "./api";
+import {
+  ApiError,
+  fetchItems,
+  fetchMedia,
+  type Attachment,
+  type Conversation,
+  type Located,
+  type MediaEntry,
+  type Placed,
+} from "./api";
 import { Bubble } from "./Bubble";
 import { ThreadPanel } from "./ThreadPanel";
 import { conversationTitle, formatAddress, separatorTime } from "./format";
 import { ArrowDown, ChevronLeft } from "./icons";
-import { drawnSize, isVisual } from "./Media";
+import { InfoPanel } from "./InfoPanel";
+import { OpenMedia, drawnSize, isVisual } from "./Media";
+import { Viewer, entryOf } from "./Viewer";
 
 /** Items per request; windows are aligned to it. */
 const CHUNK = 100;
@@ -63,6 +74,16 @@ export function ConversationView({ conversation, onBack, onSignedOut, focus = nu
   const [thread, setThread] = useState<string | null>(null);
   const [highlight, setHighlight] = useState<number | null>(null);
   const abort = useRef(new AbortController());
+  // The conversation's photos and videos (decision 0015), read the first
+  // time the viewer or the details panel needs them.
+  const [media, setMedia] = useState<MediaEntry[] | null>(null);
+  const [mediaFailed, setMediaFailed] = useState(false);
+  const mediaAsked = useRef(false);
+  const [viewer, setViewer] = useState<{
+    start: string;
+    alone: MediaEntry;
+  } | null>(null);
+  const [info, setInfo] = useState(false);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -160,6 +181,46 @@ export function ConversationView({ conversation, onBack, onSignedOut, focus = nu
     if (focus != null && focus < total) goTo(focus);
   }, [focus, total, goTo]);
 
+  const loadMedia = useCallback(() => {
+    if (mediaAsked.current) return;
+    mediaAsked.current = true;
+    setMediaFailed(false);
+    const signal = abort.current.signal;
+    fetchMedia(id, signal)
+      .then((m) => setMedia(m.media))
+      .catch((err: unknown) => {
+        if (signal.aborted) return;
+        mediaAsked.current = false;
+        if (err instanceof ApiError && err.status === 401) onSignedOut();
+        else setMediaFailed(true);
+      });
+  }, [id, onSignedOut]);
+
+  const openMedia = useCallback(
+    (a: Attachment) => {
+      const alone = entryOf(a);
+      if (!alone) return;
+      setViewer({ start: a.guid, alone });
+      loadMedia();
+    },
+    [loadMedia],
+  );
+
+  const openInfo = () => {
+    setInfo(true);
+    loadMedia();
+  };
+
+  // The viewer moves through the whole conversation once its media is
+  // here and holds the photo opened; until then it shows that photo alone.
+  const viewerEntries = viewer && media?.some((m) => m.guid === viewer.start) ? media : viewer ? [viewer.alone] : [];
+
+  const showMedia = (entry: MediaEntry) => {
+    setViewer(null);
+    setInfo(false);
+    goTo(entry.index);
+  };
+
   const jump = (to: Located) => {
     setThread(null);
     if (to.conversation === id) goTo(to.index);
@@ -185,74 +246,94 @@ export function ConversationView({ conversation, onBack, onSignedOut, focus = nu
       : null;
 
   return (
-    <section className="conversation" aria-label={title} data-testid="conversation">
-      <header className="conversation-head">
-        <button type="button" className="back" onClick={onBack} aria-label="Back to conversations">
-          <ChevronLeft />
-          <span>Back</span>
-        </button>
-        <div className="conversation-title">
-          <h2>{title}</h2>
-          {subtitle && <p className="muted small">{subtitle}</p>}
-        </div>
-      </header>
-      {failed && (
-        <p className="error load-error" role="alert">
-          Some messages could not be loaded.{" "}
-          <button type="button" className="secondary" onClick={retry}>
-            Try again
+    <OpenMedia.Provider value={openMedia}>
+      <section className="conversation" aria-label={title} data-testid="conversation">
+        <header className="conversation-head">
+          <button type="button" className="back" onClick={onBack} aria-label="Back to conversations">
+            <ChevronLeft />
+            <span>Back</span>
           </button>
-        </p>
-      )}
-      <div className="transcript" ref={scrollRef} onScroll={onScroll} data-testid="transcript" data-total={total}>
-        <div className="transcript-inner" style={{ height: totalSize }}>
-          {virtualItems.map((v) => {
-            const item = items.current.get(v.index);
-            return (
-              <div
-                key={v.key}
-                data-index={v.index}
-                ref={virtualizer.measureElement}
-                className={`row${highlight === v.index ? " focused" : ""}`}
-                style={{ transform: `translateY(${v.start}px)` }}
-              >
-                {item ? (
-                  <>
-                    {item.separator && (
-                      <p className="separator" data-testid="separator">
-                        {separatorTime(item.sent_at)}
-                      </p>
-                    )}
-                    <Bubble
-                      item={item}
-                      group={group}
-                      revealed={revealed === item.index}
-                      onReveal={() => setRevealed((r) => (r === item.index ? null : item.index))}
-                      onThread={setThread}
-                    />
-                  </>
-                ) : (
-                  <div className="placeholder" aria-hidden="true" />
-                )}
-              </div>
-            );
-          })}
+          <button
+            type="button"
+            className="conversation-title"
+            onClick={openInfo}
+            data-testid="conversation-info-open"
+            aria-label={`${title}: details, photos and videos`}
+          >
+            <h2>{title}</h2>
+            {subtitle && <p className="muted small">{subtitle}</p>}
+          </button>
+        </header>
+        {failed && (
+          <p className="error load-error" role="alert">
+            Some messages could not be loaded.{" "}
+            <button type="button" className="secondary" onClick={retry}>
+              Try again
+            </button>
+          </p>
+        )}
+        <div className="transcript" ref={scrollRef} onScroll={onScroll} data-testid="transcript" data-total={total}>
+          <div className="transcript-inner" style={{ height: totalSize }}>
+            {virtualItems.map((v) => {
+              const item = items.current.get(v.index);
+              return (
+                <div
+                  key={v.key}
+                  data-index={v.index}
+                  ref={virtualizer.measureElement}
+                  className={`row${highlight === v.index ? " focused" : ""}`}
+                  style={{ transform: `translateY(${v.start}px)` }}
+                >
+                  {item ? (
+                    <>
+                      {item.separator && (
+                        <p className="separator" data-testid="separator">
+                          {separatorTime(item.sent_at)}
+                        </p>
+                      )}
+                      <Bubble
+                        item={item}
+                        group={group}
+                        revealed={revealed === item.index}
+                        onReveal={() => setRevealed((r) => (r === item.index ? null : item.index))}
+                        onThread={setThread}
+                      />
+                    </>
+                  ) : (
+                    <div className="placeholder" aria-hidden="true" />
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
-      </div>
-      {thread && (
-        <ThreadPanel
-          guid={thread}
-          group={group}
-          onClose={() => setThread(null)}
-          onJump={jump}
-          onSignedOut={onSignedOut}
-        />
-      )}
-      {!atBottom && (
-        <button type="button" className="to-latest" onClick={toLatest} aria-label="Jump to the newest message">
-          <ArrowDown />
-        </button>
-      )}
-    </section>
+        {thread && (
+          <ThreadPanel
+            guid={thread}
+            group={group}
+            onClose={() => setThread(null)}
+            onJump={jump}
+            onSignedOut={onSignedOut}
+          />
+        )}
+        {!atBottom && (
+          <button type="button" className="to-latest" onClick={toLatest} aria-label="Jump to the newest message">
+            <ArrowDown />
+          </button>
+        )}
+        {info && (
+          <InfoPanel
+            conversation={conversation}
+            media={media}
+            failed={mediaFailed}
+            onOpen={(e) => setViewer({ start: e.guid, alone: e })}
+            onClose={() => setInfo(false)}
+          />
+        )}
+        {viewer && (
+          <Viewer entries={viewerEntries} start={viewer.start} onClose={() => setViewer(null)} onShow={showMedia} />
+        )}
+      </section>
+    </OpenMedia.Provider>
   );
 }

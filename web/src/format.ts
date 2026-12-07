@@ -4,8 +4,15 @@ import type { Body, Conversation, Item } from "./api";
 
 export const TIME_ZONE = "America/Los_Angeles";
 
-const timeFmt = new Intl.DateTimeFormat("en-US", { timeZone: TIME_ZONE, hour: "numeric", minute: "2-digit" });
-const weekdayFmt = new Intl.DateTimeFormat("en-US", { timeZone: TIME_ZONE, weekday: "long" });
+const timeFmt = new Intl.DateTimeFormat("en-US", {
+  timeZone: TIME_ZONE,
+  hour: "numeric",
+  minute: "2-digit",
+});
+const weekdayFmt = new Intl.DateTimeFormat("en-US", {
+  timeZone: TIME_ZONE,
+  weekday: "long",
+});
 const shortDateFmt = new Intl.DateTimeFormat("en-US", {
   timeZone: TIME_ZONE,
   month: "numeric",
@@ -179,4 +186,25 @@ export function preview(item: Item): string {
 /** Digits only, for matching phone numbers however they are typed. */
 export function digits(s: string): string {
   return s.replace(/\D/g, "");
+}
+
+const monthFmt = new Intl.DateTimeFormat("en-US", {
+  timeZone: TIME_ZONE,
+  month: "long",
+  year: "numeric",
+});
+const monthKeyFmt = new Intl.DateTimeFormat("en-CA", {
+  timeZone: TIME_ZONE,
+  year: "numeric",
+  month: "2-digit",
+});
+
+/** "March 2024", in the display timezone. */
+export function monthName(ms: number | null): string {
+  return ms == null ? "Date unknown" : monthFmt.format(ms);
+}
+
+/** A key that sorts and groups by month in the display timezone ("2024-03"). */
+export function monthKey(ms: number | null): string {
+  return ms == null ? "" : monthKeyFmt.format(ms);
 }

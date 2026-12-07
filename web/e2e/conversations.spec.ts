@@ -253,7 +253,10 @@ test("message kinds: parts, reactions, quotes, threads, edits and placeholders",
   await expect(thread.getByRole("heading", { name: "3 replies" })).toBeVisible();
   await expect(thread.getByText("I can bring mine")).toBeVisible();
   await shot(page, info, "kinds-thread");
-  await thread.getByRole("button", { name: /Show in conversation/ }).last().click();
+  await thread
+    .getByRole("button", { name: /Show in conversation/ })
+    .last()
+    .click();
   await expect(thread).toBeHidden();
   await expect(view.locator(".row.focused").getByText("Perfect", { exact: true })).toBeInViewport();
 
@@ -355,7 +358,8 @@ test("reactions: badge colour follows who reacted; the list is drawn above every
   await expect(list).toBeHidden();
   await (await badge("React if you're coming Saturday")).click();
   await expect(list).toBeVisible();
-  await page.getByTestId("conversation").getByRole("heading", { name: "All message kinds (group)" }).click();
+  // (The title opens the details now, so tap the transcript's edge.)
+  await page.getByTestId("transcript").click({ position: { x: 4, y: 4 } });
   await expect(list).toBeHidden();
 
   // The reaction with no sender is listed as from Someone.
@@ -402,6 +406,15 @@ test("link previews, app balloons and effects, from stored data only", async ({ 
   expect(Math.abs(centre.x - (box.x + box.width / 2))).toBeLessThan(3);
   expect(Math.abs(centre.y - (box.y + box.height / 2))).toBeLessThan(3);
   await shot(page, info, "effect-spotlight");
+  // Scrolling while it plays moves the light with the message.
+  await page.getByTestId("transcript").evaluate((el) => el.scrollBy(0, -60));
+  await expect
+    .poll(async () => {
+      const y = await fx.evaluate((el) => parseFloat((el as HTMLElement).style.getPropertyValue("--fx-y")));
+      const b = await lit.getByTestId("bubble").boundingBox();
+      return b ? Math.abs(y - (b.y + b.height / 2)) : 999;
+    })
+    .toBeLessThan(3);
   await expect(fx).toBeHidden({ timeout: 6000 });
 
   // Invisible ink stays hidden until tapped.
@@ -568,5 +581,142 @@ test("stickers and link previews draw their images from the archive", async ({ p
   const untyped = page.getByTestId("card").filter({ hasText: "Ridge Loop in winter" });
   await expect(untyped.getByTestId("card-image")).toHaveCount(0);
   await shot(page, info, "media-cards");
+  expect(others).toEqual([]);
+});
+
+test("viewer and gallery: move through a conversation's media, zoom, close outside, show in conversation", async ({
+  page,
+}, info) => {
+  const others = recordOrigins(page, server.url);
+  const files: string[] = [];
+  page.on("request", (r) => {
+    const m = /\/api\/files\/[0-9a-f]{64}\/(\w+)/.exec(r.url());
+    if (m?.[1]) files.push(m[1]);
+  });
+  await signIn(page, server.url);
+  const id = await largeConversation(page);
+  const res = await page.request.get(`${server.url}/api/conversations/${id}/media`);
+  const { total, media } = (await res.json()) as {
+    total: number;
+    media: { index: number; guid: string; media: string }[];
+  };
+  expect(total).toBeGreaterThan(50);
+  await page.locator(`[data-testid="conversation-row"][data-id="${id}"]`).click();
+  const view = page.getByTestId("conversation");
+  await expect(view).toBeVisible();
+
+  // The title opens the details: who is in it, and the photos by month,
+  // newest first, drawn from thumbnails only.
+  await page.getByTestId("conversation-info-open").click();
+  const panel = page.getByTestId("info-panel");
+  await expect(panel.getByTestId("info-people").locator("li")).toHaveCount(1);
+  await expect(panel.getByTestId("gallery-month").first()).toBeVisible();
+  expect(await panel.getByTestId("gallery-month").count()).toBeGreaterThan(1);
+  await expect(panel).toContainText(`Photos and videos · ${total}`);
+  await expect(panel.getByTestId("gallery-tile").first().locator("img")).toHaveJSProperty("complete", true);
+  await shot(page, info, "gallery");
+  expect(files.length).toBeGreaterThan(0);
+  expect(files.every((f) => f === "thumb")).toBe(true);
+
+  // The first tile is the newest; the viewer moves back through them all.
+  await panel.getByTestId("gallery-tile").first().click();
+  const viewer = page.getByTestId("viewer");
+  const meta = viewer.getByTestId("viewer-meta");
+  await expect(meta).toContainText(`${total} of ${total}`);
+  if (!isPhone(info)) {
+    await page.keyboard.press("ArrowLeft");
+    await expect(meta).toContainText(`${total - 1} of ${total}`);
+    await viewer.getByTestId("viewer-prev").click();
+    await expect(meta).toContainText(`${total - 2} of ${total}`);
+    await viewer.getByTestId("viewer-next").click();
+    await expect(meta).toContainText(`${total - 1} of ${total}`);
+  }
+  // Find a photo to zoom (videos are not zoomed).
+  for (let i = 0; i < 10 && (await viewer.getByTestId("viewer-image").count()) === 0; i++) {
+    await page.keyboard.press("ArrowLeft");
+  }
+  const img = viewer.getByTestId("viewer-image");
+  await expect(img).toHaveJSProperty("complete", true);
+  // The photo is fitted to the screen; its box is the photo itself.
+  const stage = viewer.getByTestId("viewer-stage");
+  const sb = await stage.boundingBox();
+  const ib = await img.boundingBox();
+  if (!sb || !ib) throw new Error("no viewer boxes");
+  expect(Math.abs(ib.width - sb.width) < 2 || Math.abs(ib.height - sb.height) < 2).toBe(true);
+  await shot(page, info, "viewer");
+
+  // A double-click (double-tap) zooms in and back out.
+  const scale = () =>
+    img.evaluate((el) => {
+      const m = /scale\(([\d.]+)\)/.exec((el as HTMLElement).style.transform);
+      return m ? parseFloat(m[1] ?? "1") : 1;
+    });
+  const cx = ib.x + ib.width / 2;
+  const cy = ib.y + ib.height / 2;
+  if (isPhone(info)) {
+    await page.touchscreen.tap(cx, cy);
+    await page.touchscreen.tap(cx, cy);
+  } else {
+    await page.mouse.dblclick(cx, cy);
+  }
+  await expect.poll(scale).toBeGreaterThan(1.5);
+  await expect(stage).toHaveClass(/zoomed/);
+  if (isPhone(info)) {
+    await page.waitForTimeout(400);
+    await page.touchscreen.tap(cx, cy);
+    await page.touchscreen.tap(cx, cy);
+  } else {
+    await page.mouse.dblclick(cx, cy);
+  }
+  await expect.poll(scale).toBe(1);
+  if (!isPhone(info)) {
+    // The wheel zooms too; a drag with no zoom moves to the next photo.
+    await page.mouse.move(cx, cy);
+    await page.mouse.wheel(0, -400);
+    await expect.poll(scale).toBeGreaterThan(1);
+    await page.mouse.dblclick(cx, cy);
+    await expect.poll(scale).toBe(1);
+    const before = await meta.textContent();
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx - 60, cy, { steps: 4 });
+    await page.mouse.move(cx - 140, cy, { steps: 4 });
+    await page.mouse.up();
+    await expect(meta).not.toHaveText(before ?? "");
+  }
+
+  // A click or tap anywhere but the photo closes the viewer.
+  const box = await stage.boundingBox();
+  if (!box) throw new Error("no stage box");
+  const ib2 = await viewer.locator(".viewer-media").first().boundingBox();
+  if (!ib2) throw new Error("no media box");
+  // A point on the stage beside or below the photo.
+  const outside =
+    ib2.x - box.x > 20
+      ? { x: box.x + 8, y: box.y + box.height / 2 + 40 }
+      : { x: box.x + box.width / 2, y: box.y + box.height - 8 };
+  if (isPhone(info)) await page.touchscreen.tap(outside.x, outside.y);
+  else await page.mouse.click(outside.x, outside.y);
+  await expect(viewer).toBeHidden();
+
+  // "Show in conversation" scrolls to the message and highlights it.
+  await panel.getByTestId("gallery-tile").first().click();
+  await expect(meta).toContainText(`${total} of ${total}`);
+  await viewer.getByTestId("viewer-show").click();
+  await expect(viewer).toBeHidden();
+  await expect(panel).toBeHidden();
+  const newest = media[media.length - 1];
+  if (!newest) throw new Error("no media");
+  const focused = page.locator(`.row.focused[data-index="${newest.index}"]`);
+  await expect(focused).toBeInViewport();
+
+  // A photo opened from its bubble moves through the same list.
+  await focused
+    .getByRole("button", { name: /^Open / })
+    .first()
+    .click();
+  await expect(meta).toContainText(` of ${total}`);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toBeHidden();
   expect(others).toEqual([]);
 });

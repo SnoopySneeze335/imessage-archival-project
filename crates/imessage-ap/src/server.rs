@@ -33,7 +33,10 @@ use crate::{
     dirs::Dirs,
     files::{self, Variant},
     userdb,
-    view::conversations::{self, Index, WindowError},
+    view::{
+        conversations::{self, Index, WindowError},
+        media,
+    },
 };
 
 /// Content-Security-Policy sent with every response. The app never loads
@@ -470,6 +473,54 @@ async fn conversation_items(
     }
 }
 
+#[derive(Serialize)]
+struct MediaList {
+    total: usize,
+    #[serde(serialize_with = "shared_slice")]
+    media: Arc<Vec<media::MediaEntry>>,
+}
+
+fn shared_slice<S: serde::Serializer>(
+    v: &Arc<Vec<media::MediaEntry>>,
+    s: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    v.as_slice().serialize(s)
+}
+
+/// A conversation's photos and videos for the viewer and gallery
+/// (decision 0015). Reads no file: thumbnails load as the grid shows them.
+async fn conversation_media(
+    State(state): State<Shared>,
+    UrlPath(id): UrlPath<String>,
+) -> Result<Json<MediaList>, ApiError> {
+    let list = tokio::task::spawn_blocking(move || {
+        if !archive::path(&state.config.dirs).is_file() {
+            return Ok::<_, anyhow::Error>(None);
+        }
+        let db = archive::open_read_only(&state.config.dirs)?;
+        let index = state.index(&db)?;
+        let started = Instant::now();
+        let list = index.media(&db, &id)?;
+        if let Some(l) = &list {
+            tracing::debug!(
+                entries = l.len(),
+                ms = started.elapsed().as_millis() as u64,
+                "media list"
+            );
+        }
+        Ok(list)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!(e))??;
+    list.map(|media| {
+        Json(MediaList {
+            total: media.len(),
+            media,
+        })
+    })
+    .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "No such conversation.".into()))
+}
+
 async fn message_thread(
     State(state): State<Shared>,
     UrlPath(guid): UrlPath<String>,
@@ -616,6 +667,7 @@ pub fn router(state: Shared) -> Router {
         .route("/archive", get(archive_summary))
         .route("/conversations", get(conversation_list))
         .route("/conversations/{id}/items", get(conversation_items))
+        .route("/conversations/{id}/media", get(conversation_media))
         .route("/messages/{guid}/thread", get(message_thread))
         .route("/files/{sha256}/{variant}", get(file))
         .fallback(api_not_found)

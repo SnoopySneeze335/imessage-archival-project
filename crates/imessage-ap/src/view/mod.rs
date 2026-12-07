@@ -15,6 +15,7 @@
 pub mod balloons;
 pub mod check;
 pub mod conversations;
+pub mod media;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -505,9 +506,9 @@ struct Row {
     has_body: bool,
 }
 
-const CHUNK: usize = 500;
+pub(crate) const CHUNK: usize = 500;
 
-fn placeholders(n: usize) -> String {
+pub(crate) fn placeholders(n: usize) -> String {
     vec!["?"; n].join(",")
 }
 
@@ -519,7 +520,7 @@ pub fn load(db: &Connection, ids: &[i64]) -> Result<Vec<Item>> {
 /// Loads items; `context` adds what is read from other messages and tables
 /// (quotes, thread counts, edit history, unsent parts). Quoted originals
 /// are loaded without it, so quotes never nest.
-fn load_with(db: &Connection, ids: &[i64], context: bool) -> Result<Vec<Item>> {
+pub(crate) fn load_with(db: &Connection, ids: &[i64], context: bool) -> Result<Vec<Item>> {
     let mut out = Vec::with_capacity(ids.len());
     for chunk in ids.chunks(CHUNK) {
         out.extend(load_chunk(db, chunk, context)?);

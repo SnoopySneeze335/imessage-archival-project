@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use super::{
     AttachmentView, Body, FEATURES, Item, Part, ReactionTally, Timeline, all_reactions, file_state,
-    load, sender_mismatch, standing_reactions,
+    load, media, sender_mismatch, standing_reactions,
 };
 
 /// What one run found.
@@ -52,6 +52,22 @@ pub struct Details {
     pub balloons: Balloons,
     pub effects: Effects,
     pub files: Files,
+    pub media: Media,
+}
+
+/// The viewer's and gallery's photos and videos (decision 0015).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
+pub struct Media {
+    /// Attachment parts the gallery shows (`gallery = images + videos`),
+    /// each item counted once.
+    pub gallery: usize,
+    pub images: usize,
+    pub videos: usize,
+    /// The same, counted in every conversation an item is in.
+    pub in_conversations: usize,
+    /// Entries the media lists of every conversation hold, read the way the
+    /// app reads them; must equal `in_conversations`.
+    pub listed: usize,
 }
 
 /// What the app loads for each drawn file (decision 0014). Counted per
@@ -387,6 +403,8 @@ pub fn run(db: &Connection, opts: Options) -> Result<Report> {
     let mut missing_targets: HashSet<String> = HashSet::new();
 
     let timeline = for_each_item(db, |chat, item| {
+        let gallery = media::entries_of(0, item);
+        details.media.in_conversations += gallery.len();
         if !seen.insert(item.id) {
             several += 1;
             return Ok(());
@@ -395,6 +413,14 @@ pub fn run(db: &Connection, opts: Options) -> Result<Report> {
             unfiled.push(item.guid.clone());
         }
         let has = |l: &str| item.features.contains(&l);
+        for m in &gallery {
+            details.media.gallery += 1;
+            if m.media == "video" {
+                details.media.videos += 1;
+            } else {
+                details.media.images += 1;
+            }
+        }
         if has("edited") {
             let e = &mut details.edits;
             e.edited += 1;
@@ -708,6 +734,17 @@ pub fn run(db: &Connection, opts: Options) -> Result<Report> {
          WHERE (m.is_from_me != 0) = (h.address IS NOT NULL)",
     )?;
 
+    // Each conversation's media list, as the viewer and gallery read it.
+    for ids in timeline
+        .chats
+        .values()
+        .chain(std::iter::once(&timeline.unfiled))
+    {
+        if !ids.is_empty() {
+            details.media.listed += media::list(db, ids)?.len();
+        }
+    }
+
     // Replies.
     let rp = &mut details.replies;
     rp.with_reply_to = count("SELECT COUNT(*) FROM message WHERE reply_to_guid IS NOT NULL")?;
@@ -995,6 +1032,16 @@ pub fn sums(r: &Report) -> Vec<Sum> {
             d.files.stickers.with_image
                 + d.files.stickers.image_missing
                 + d.files.stickers.no_image,
+        ),
+        Sum::new(
+            "media.gallery = images + videos",
+            d.media.gallery,
+            d.media.images + d.media.videos,
+        ),
+        Sum::new(
+            "media.listed = in_conversations",
+            d.media.listed,
+            d.media.in_conversations,
         ),
         Sum::new(
             "polls.votes = voters_you + voters_sender + voters_payload",
