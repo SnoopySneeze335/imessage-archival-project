@@ -464,3 +464,105 @@ test("reduced motion: no Replay", async ({ page }) => {
   await expect(slam.getByTestId("effect-note")).toContainText("Sent with Slam");
   await expect(slam.getByRole("button", { name: "Replay" })).toBeHidden();
 });
+
+test("attachments: thumbnails inline, originals only when opened", async ({ page }, info) => {
+  const others = recordOrigins(page, server.url);
+  // Every file request, by variant.
+  const files: string[] = [];
+  page.on("request", (r) => {
+    const m = /\/api\/files\/[0-9a-f]{64}\/(\w+)/.exec(r.url());
+    if (m?.[1]) files.push(m[1]);
+  });
+  await signIn(page, server.url);
+  await row(page, "All message kinds").click();
+  await expect(page.getByTestId("conversation")).toBeVisible();
+
+  // A document downloads under its name; nothing is fetched to draw it.
+  await scrollUpTo(page, "▶ media:other: a PDF, offered for download");
+  const pdf = page.getByTestId("file-download").filter({ hasText: "Itinerary.pdf" });
+  await expect(pdf).toHaveAttribute("href", /\/original\?download$/);
+  await expect(pdf).toContainText("PDF");
+
+  // A missing file: a placeholder with its name and type.
+  await scrollUpTo(page, "▶ file:missing: a photo the backup did not hold: placeholder");
+  const missing = page.getByTestId("file-placeholder").filter({ hasText: "IMG_2401.HEIC" });
+  await expect(missing).toContainText("Photo · HEIC · Not in the backup");
+
+  // Audio waits for Play.
+  await scrollUpTo(page, "▶ audio_message: a voice message");
+  const voice = page.getByTestId("media-audio").first();
+  await expect(voice).toHaveAttribute("preload", "none");
+  await expect(voice).toHaveAttribute("src", /\/audio$/);
+
+  // A video shows its thumbnail; the video loads only after Play.
+  await scrollUpTo(page, "▶ media:video: a video");
+  const video = page.getByTestId("media-video");
+  await expect(video).toHaveAttribute("src", /\/video$/);
+  await expect(video).toHaveAttribute("preload", "none");
+  await expect(video).toHaveAttribute("poster", /\/thumb$/);
+  await expect.poll(() => files.includes("thumb")).toBe(true);
+  expect(files).not.toContain("video");
+  // Play (muted, as a test may play without a tap): now the video loads.
+  await video.evaluate((v: HTMLVideoElement) => {
+    v.muted = true;
+    void v.play();
+  });
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(0);
+  expect(files).toContain("video");
+  await shot(page, info, "media-video");
+
+  // A HEIC photo opens its preview, never the HEIC itself.
+  await scrollUpTo(page, "▶ media:image: a HEIC photo, shown through its preview");
+  const heic = page.getByRole("button", { name: "Open IMG_2201.HEIC" });
+  await expect(heic.locator("img")).toHaveAttribute("src", /\/thumb$/);
+  await heic.click();
+  const viewer = page.getByTestId("viewer");
+  await expect(viewer.locator("img")).toHaveAttribute("src", /\/preview$/);
+  await expect(viewer.locator("img")).toHaveJSProperty("complete", true);
+  await expect(viewer.getByTestId("viewer-download")).toHaveAttribute("href", /\/original\?download$/);
+  await shot(page, info, "media-viewer");
+  await page.keyboard.press("Escape");
+  await expect(viewer).toBeHidden();
+
+  // A PNG is drawn from its thumbnail at its size; nothing so far has read
+  // an original.
+  await scrollUpTo(page, "▶ media:web_image: a PNG, shown as it is");
+  const png = page.getByRole("button", { name: "Open IMG_2001.PNG" }).locator("img");
+  await expect(png).toHaveAttribute("src", /\/thumb$/);
+  await expect(png).toHaveJSProperty("complete", true);
+  expect(await png.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
+  await shot(page, info, "media-images");
+  expect(files).toContain("thumb");
+  expect(files).not.toContain("original");
+  // Opening it reads the original: browsers show a PNG as it is.
+  await page.getByRole("button", { name: "Open IMG_2001.PNG" }).click();
+  await expect(page.getByTestId("viewer").locator("img")).toHaveAttribute("src", /\/original$/);
+  await expect.poll(() => files.includes("original")).toBe(true);
+  await page.keyboard.press("Escape");
+
+  expect(others).toEqual([]);
+});
+
+test("stickers and link previews draw their images from the archive", async ({ page }, info) => {
+  const others = recordOrigins(page, server.url);
+  await signIn(page, server.url);
+  await row(page, "All message kinds").click();
+  await expect(page.getByTestId("conversation")).toBeVisible();
+
+  await scrollUpTo(page, "Put a sticker on this");
+  const badge = lineWith(page, "Put a sticker on this").getByTestId("reactions");
+  await expect(badge.locator("img.sticker-glyph")).toHaveAttribute("src", /\/thumb$/);
+  await badge.click();
+  await expect(page.getByTestId("reaction-list").locator("img.sticker-glyph")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await scrollUpTo(page, "Ridge Loop in autumn");
+  const typed = page.getByTestId("card").filter({ hasText: "Ridge Loop in autumn" });
+  await expect(typed.getByTestId("card-image")).toHaveAttribute("src", /\/thumb$/);
+  // An image iOS stored without a type is not drawn; the card keeps its glyph.
+  await scrollUpTo(page, "Ridge Loop in winter");
+  const untyped = page.getByTestId("card").filter({ hasText: "Ridge Loop in winter" });
+  await expect(untyped.getByTestId("card-image")).toHaveCount(0);
+  await shot(page, info, "media-cards");
+  expect(others).toEqual([]);
+});

@@ -164,6 +164,8 @@ what they cover; to reverse one, add a new record that supersedes it.
 - [0013](docs/decisions/0013-balloons-and-effects.md): link previews and app
   balloons from stored payloads only, polls, links opened only when tapped,
   and effects.
+- [0014](docs/decisions/0014-serving-attachments.md): the file route, derived
+  files before originals, range requests, downloads that never run as pages.
 
 ## Dependencies
 

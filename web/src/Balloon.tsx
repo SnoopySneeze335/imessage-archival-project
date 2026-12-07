@@ -81,11 +81,27 @@ export function BalloonCard({ card, text }: { card: Card; text: string | null })
   const content = card.read === "content";
   const title = content ? card.title : isLink && card.url ? urlLine(card.url) : card.app_name;
   const header = !isLink ? (card.app_name ?? "App message") : null;
+  // A link preview's image, from the archive: its thumbnail, never the web.
+  const image = card.image?.urls?.thumb ?? null;
   const body = (
     <>
-      <span className={`balloon-card-icon kind-${card.kind}`} aria-hidden="true">
-        {KIND_GLYPH[card.kind] ?? KIND_GLYPH.app}
-      </span>
+      {image ? (
+        <img
+          className="balloon-card-image"
+          data-testid="card-image"
+          src={image}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          {...(card.image?.thumb_size
+            ? { width: card.image.thumb_size[0], height: card.image.thumb_size[1] }
+            : {})}
+        />
+      ) : (
+        <span className={`balloon-card-icon kind-${card.kind}`} aria-hidden="true">
+          {KIND_GLYPH[card.kind] ?? KIND_GLYPH.app}
+        </span>
+      )}
       <span className="balloon-card-body">
         {header && <span className="balloon-card-app">{header}</span>}
         {card.poll?.update && <span className="balloon-card-title">Changed the poll</span>}

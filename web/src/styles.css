@@ -1241,3 +1241,197 @@ a.balloon-card:focus-visible .balloon-card-title {
     animation: none;
   }
 }
+
+/* ---- Attachments (Media.tsx, decision 0014) ---- */
+
+.bubble.media-bubble {
+  padding: 0;
+  background: transparent;
+}
+
+.media-thumb {
+  display: block;
+  position: relative;
+  padding: 0;
+  border: 0;
+  /* Small images stay squares with rounded corners, not circles. */
+  border-radius: min(1.1rem, 15%);
+  overflow: hidden;
+  background: var(--gray-bubble);
+  cursor: zoom-in;
+  line-height: 0;
+}
+
+.media-thumb img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  object-fit: cover;
+}
+
+.media-thumb.sticker {
+  background: transparent;
+  border-radius: 0;
+}
+
+.video-poster {
+  cursor: pointer;
+  min-width: 8rem;
+  min-height: 6rem;
+}
+
+.video-poster img {
+  width: 100%;
+  height: 100%;
+}
+
+.play-badge {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: 2.8rem;
+  height: 2.8rem;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+  font-size: 1.1rem;
+  line-height: 1;
+}
+
+.media-video {
+  display: block;
+  max-width: 100%;
+  border-radius: 1.1rem;
+  background: #000;
+}
+
+.media-audio {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: min(15rem, 70vw);
+}
+
+.media-audio-label {
+  font-size: 0.85rem;
+}
+
+.media-audio audio {
+  width: 100%;
+  height: 2.2rem;
+}
+
+.file-placeholder,
+.file-download {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+}
+
+.file-download {
+  cursor: pointer;
+}
+
+.file-placeholder {
+  opacity: 0.85;
+}
+
+.file-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.file-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.file-download .file-name {
+  text-decoration: underline;
+}
+
+.file-meta {
+  font-size: 0.75rem;
+  opacity: 0.8;
+}
+
+.sticker-glyph {
+  display: inline-block;
+  vertical-align: middle;
+  object-fit: contain;
+}
+
+.balloon-card-image {
+  flex: none;
+  width: 3.6rem;
+  height: 3.6rem;
+  border-radius: 0.6rem;
+  object-fit: cover;
+  background: var(--gray-bubble);
+}
+
+/* The full-screen view of one image. */
+.viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 0.92);
+  color: #fff;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+}
+
+.viewer-bar {
+  position: absolute;
+  inset: 0 0 auto 0;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: max(0.75rem, env(safe-area-inset-top)) 1rem 0.75rem;
+  background: linear-gradient(rgb(0 0 0 / 0.6), transparent);
+}
+
+.viewer-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.viewer-action {
+  color: #fff;
+  background: none;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+/* Fills the screen below the bar, scaled to fit either way. */
+.viewer-image {
+  width: 100%;
+  height: calc(100% - 3.5rem);
+  margin-top: 3.5rem;
+  object-fit: contain;
+}
+
+.viewer-note {
+  padding: 1rem;
+}

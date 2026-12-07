@@ -70,7 +70,7 @@ Split into two PRs ([decision 0005](decisions/0005-blobs-and-derivatives.md)).
 
 ## 4. Viewer
 
-Split into five PRs, each ending with something to open and use. Reviews use
+Split into six PRs (4c became 4c-1 and 4c-2), each ending with something to open and use. Reviews use
 the demo archive of invented data; real-data checks are counts only
 (`check-render`, `stats`).
 
@@ -116,10 +116,18 @@ the demo archive of invented data; real-data checks are counts only
 - [x] 4b-1 review fixes: the reaction list is drawn above every message (Playwright checks it is topmost); a tapback badge is blue only when one of its reactions is yours; check-render counts reactions by side and any whose "from me" disagrees with their sender
 - [x] Check: `check-render --json` on the real archive: every sum holds, `reaction_badges.sender_mismatch` 0: 15,921 drawn reactions in 15,042 badges (6,079 blue, 8,963 gray), 3,009 of them had been drawn blue by mistake; 2,480 link previews, 1,935 app balloons, 1 poll with 4 votes, 96 effects (2026-12-06; [notes](reference/README.md#4b-2-2026-12-06))
 
-**4c: attachments**
+**4c-1: attachments inline** ([decision 0014](decisions/0014-serving-attachments.md))
 
-- [ ] Inline images, video and audio (HTTP range requests); full-screen viewer; media gallery by month
-- [ ] Missing-file placeholders; `view::PENDING` empty
+- [x] 4b-2 review fixes: the sign-in and first-run cards are one column (Playwright checks desktop and phone widths); poll options list their voters, counted by check-render; Spotlight lights the message it was sent with
+- [x] `/api/files/{sha256}/{variant}`: thumbnails, previews and conversions before originals, range requests, immutable caching, documents only download
+- [x] Inline images (sized from their thumbnails), video and audio (nothing loads before Play); a full-screen view of one image; sticker reactions and link previews draw their images
+- [x] Missing-file placeholders with name and type; `view::PENDING` empty; check-render counts what each drawn file loads
+- [ ] Check: `check-render --json` on the real archive: every sum holds, `files.no_file` matches the missing visible files ([notes](reference/README.md#4c-1-what-the-next-run-should-show))
+
+**4c-2: viewer and gallery**
+
+- [ ] Full-screen viewer: move through a conversation's media, zoom, download, show in conversation
+- [ ] Media gallery by month
 
 **4d: names and settings**
 

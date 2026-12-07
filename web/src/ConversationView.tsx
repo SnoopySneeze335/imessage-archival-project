@@ -8,6 +8,7 @@ import { Bubble } from "./Bubble";
 import { ThreadPanel } from "./ThreadPanel";
 import { conversationTitle, formatAddress, separatorTime } from "./format";
 import { ArrowDown, ChevronLeft } from "./icons";
+import { drawnSize, isVisual } from "./Media";
 
 /** Items per request; windows are aligned to it. */
 const CHUNK = 100;
@@ -25,6 +26,12 @@ function estimate(item: Placed | undefined, group: boolean): number {
     const text = (b.text ?? "").length + (b.subject ?? "").length;
     h += Math.max(0, Math.ceil(text / 34) - 1) * 21;
     h += Math.max(0, b.parts.length - 1) * 38;
+    // Photos and videos are drawn at their thumbnail's size.
+    for (const p of b.parts) {
+      const a = p.kind === "attachment" ? b.attachments[p.index] : undefined;
+      if (a && isVisual(a)) h += drawnSize(a)[1] - 20;
+      else if (a && (a.media === "voice" || a.media === "audio")) h += 30;
+    }
   }
   if (item.quote) h += 40;
   if (item.edited || item.recovered || item.thread_replies > 0 || item.unsent_parts.length > 0) h += 18;

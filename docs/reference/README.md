@@ -377,3 +377,34 @@ every identity below was recomputed from those counts and holds.
 
 4b-1's `balloon:app` was not recorded, so the drop by the 4 poll votes
 that 4b-2 predicted cannot be confirmed from these notes.
+
+### 4c-1: what the next run should show
+
+4c-1 ([decision 0014](../decisions/0014-serving-attachments.md)) gives every
+drawn file its URLs and adds poll voters. Which messages are items does not
+change: 371,159 = 355,107 + 16,052, 883 conversations, 0 render errors, and
+every 4b-2 count stays the same. `view::PENDING` is empty, and
+`attachment:url` is counted as a feature for the first time.
+
+- **Files.** `details.files` counts attachments drawn as parts (attachments
+  on link-preview and app-balloon messages are not parts). `drawn` =
+  `with_urls` + `no_file`. `no_file` should be about the 47 missing
+  visible files from the 4a-1 re-check, plus up to the 2 with no path, less
+  any that sit on balloon messages; anything far from that needs a look.
+  `with_urls` = `view` + `play` + `download_only`; `view` = `view_preview`
+  + `view_original`; `play` = `play_converted` + `play_original`.
+  `play_original` counts videos and audio files used as they are (685 video
+  blobs needed no conversion), and `view_original` photos browsers show as
+  they are. `thumb` should be close to `view` + the videos.
+- **Link previews.** `files.link_previews.total` = `balloon:url` (2,480) =
+  `with_image` + `image_missing` + `no_image`. `no_image_other_files` is
+  the key count: link previews whose message has attachments, none of them
+  typed as an image. A large number means iOS stores preview images
+  without a type and they need detecting at import.
+- **Sticker reactions.** `files.stickers.total` = `with_image` +
+  `image_missing` + `no_image`, counted on drawn reactions.
+- **Poll voters.** `balloons.polls.votes` (4) = `voters_you` +
+  `voters_sender` + `voters_payload`. `voter_handles_are_addresses` says how
+  many of the voters named by their message's sender have a payload handle
+  equal to that sender's address, which shows what iOS stores as
+  `participantHandle`.
