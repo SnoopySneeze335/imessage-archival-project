@@ -228,6 +228,46 @@ async fn windows_carry_urls_that_serve_derived_files_first() {
     assert!(preview["urls"]["view"].is_string());
 }
 
+/// Decision 0016: an animated GIF draws its animated copy from the derived
+/// store; a one-frame GIF has none and keeps its thumbnail; a link-preview
+/// image stored with no type is typed by its bytes and shown.
+#[tokio::test]
+async fn gifs_animate_and_untyped_images_are_shown() {
+    let app = demo_app().await;
+    let all = kinds_attachments(&app).await;
+
+    let gif = by_name(&all, "trail-dance.gif");
+    assert_eq!(gif["media"], "web_image");
+    let anim = gif["urls"]["anim"].as_str().unwrap();
+    assert!(anim.ends_with("/anim"), "{anim}");
+    let res = get(&app, anim, None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(header_of(&res, header::CONTENT_TYPE), "image/webp");
+    let webp = body(res).await;
+    // An animated WebP: a VP8X header with the animation flag, and frames.
+    assert_eq!(&webp[8..16], b"WEBPVP8X");
+    assert!(webp[20] & 0x02 != 0, "no animation flag");
+    assert!(webp.windows(4).filter(|w| w == b"ANMF").count() >= 2);
+    // Full screen still opens the original GIF.
+    assert_eq!(gif["urls"]["view"], gif["urls"]["original"]);
+
+    let still = by_name(&all, "still.gif");
+    assert!(still["urls"]["anim"].is_null());
+    assert!(still["urls"]["thumb"].is_string());
+    assert_eq!(still["state"], "ok");
+    let sha = sha_of(&app, "still.gif");
+    let res = get(&app, &format!("/api/files/{sha}/anim"), None).await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+    let untyped = by_name(&all, "8F3C2A.pluginPayloadAttachment");
+    assert_eq!(untyped["media"], "web_image");
+    assert!(untyped["urls"]["thumb"].is_string());
+    let res = get(&app, untyped["urls"]["original"].as_str().unwrap(), None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(header_of(&res, header::CONTENT_TYPE), "image/png");
+    assert!(!header_of(&res, header::CONTENT_DISPOSITION).starts_with("attachment"));
+}
+
 #[tokio::test]
 async fn video_answers_range_requests() {
     let app = demo_app().await;
@@ -336,7 +376,13 @@ async fn media_list_matches_the_drawn_photos_and_videos() {
                     _ => false,
                 }
         })
-        .filter(|a| a["name"] != "preview.png")
+        // Link-preview images are drawn on their card, not listed.
+        .filter(|a| {
+            a["name"] != "preview.png"
+                && !a["name"]
+                    .as_str()
+                    .is_some_and(|n| n.ends_with(".pluginPayloadAttachment"))
+        })
         .map(|a| a["guid"].as_str().unwrap().to_owned())
         .collect();
     let got: Vec<String> = media

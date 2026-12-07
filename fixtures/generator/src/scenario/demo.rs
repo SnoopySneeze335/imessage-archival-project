@@ -204,6 +204,38 @@ fn kinds_chat(b: &mut Builder) {
         false,
     );
 
+    b.label(
+        c,
+        "attachment:animated",
+        "an animated GIF, moving inline from its animated copy (still with reduce motion)",
+    );
+    b.attach(
+        c,
+        rowan,
+        "trail-dance.gif",
+        "image/gif",
+        "com.compuserve.gif",
+        Some(crate::media::gif(48, 4, [230, 120, 40], [250, 240, 220])),
+        true,
+        false,
+    );
+
+    b.label(
+        c,
+        "media:web_image",
+        "a GIF with one frame: drawn from its thumbnail, nothing to animate",
+    );
+    b.attach(
+        c,
+        me,
+        "still.gif",
+        "image/gif",
+        "com.compuserve.gif",
+        Some(crate::media::gif(40, 1, [60, 140, 90], [235, 245, 235])),
+        true,
+        false,
+    );
+
     b.label(c, "attachments_multiple", "three photos in one message");
     let i = b.push(Some(c), me, Some("\u{FFFC}\u{FFFC}\u{FFFC}".into()));
     for n in 0..3u8 {
@@ -426,7 +458,7 @@ fn kinds_chat(b: &mut Builder) {
     b.label(
         c,
         "link_preview:content",
-        "a link preview whose image has no type: drawn without it, counted",
+        "a link preview whose image has no type: typed by its bytes at import and drawn",
     );
     let i = b.push(Some(c), rowan, Some(PHOTO_LINK_URL.into()));
     b.s.messages[i].balloon_bundle_id = Some(URL_BALLOON);

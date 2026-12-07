@@ -475,3 +475,74 @@ at:
   `subfolders_by_files` say whether the backup holds background files and
   whether a chat keeps more than one; `chat_properties.keys` shows how a
   chat names its current background.
+
+### 4c-2a (2026-12-07)
+
+`check-render` was not run with the 4c-2a image; the 4c-2b-1 run checks the
+two media sums along with its own (below).
+
+`inspect` on the Jan 4 backup, counts and key names only:
+
+- **Stickers.** 1,208 sticker attachments on 1,203 messages = 687 archived
+  as reactions + 516 as items. By `associated_message_type`: 516 standalone
+  stickers (0), 683 placed on a message (1000) and 4 sticker tapbacks
+  (2007). The 687 name their target as `p:N/` 678, `bp:` 7 and bare 2; 681
+  targets are in the backup and 6 are not (the 681 drawn sticker reactions
+  of the 4c-1 run). `associated_message_range_length` is set on all 687,
+  `range_location` on 3. No standalone sticker names a target, and none has
+  a balloon.
+- **Where a placed sticker sits.** `sticker_user_info` is on all 1,208, and
+  exactly 683 carry `sxs`, `sys`, `ssa`, `sro`, `spw`, `sli` and `sai`:
+  the placed stickers. 674 of the 683 store them as strings, so the ranges
+  `inspect` reports come from the 9 numeric ones: `sxs` 0.18–1.22, `sys`
+  −0.002–0.91, `ssa` 0.33–4.57, `sro` −0.33–0.98, `spw` 103–334, `sli` and
+  `sai` 0. These read as a position relative to the bubble, a scale, a
+  rotation in radians and the bubble's width when placed, so 4c-2b-2 can
+  draw placed stickers where they were put.
+- **Backgrounds.** 2 `background_changed` events and 0 removed; neither
+  change has an attachment, so the backup keeps no earlier backgrounds. Of
+  1,002 chats, 1 has `backgroundProperties` (and a `backgroundChannelGUID`);
+  the only candidate files are 2 extension-less files in
+  `HomeDomain/Library/MessagesMetaData/TranscriptBackgroundCache`, which
+  nothing ties to that chat. Backgrounds stay out of v1 (decision in
+  4c-2b-2).
+
+### 4c-2b-1: what the next run should show
+
+4c-2b-1 ([decision 0016](../decisions/0016-animated-gifs-typed-files.md))
+types untyped files by their bytes and adds animated copies of GIFs. Run
+the count check first (`ingest`, then `stats --json`), then `attachments`,
+`derive`, `stats --json` again and `check-render --json`.
+
+**Count check against `jan4-baseline.json`**, after `ingest` and before
+`attachments`. Record counts do not change:
+
+| Key | Baseline | Expected |
+| --- | --- | --- |
+| `archive_schema_version` | 5 | 6 |
+| `import_runs_succeeded` | 1 | 2 (the re-import, which adds 0 records) |
+| `blobs_by_kind`, `blobs_typed_by_bytes` | (new) | by kind, summing to 19,801; 0 typed yet |
+| `derivatives.anim` | (new) | `pending` = the GIFs migration 6 queued from their records |
+| `derivatives_pending` | 0 | the same number |
+
+Everything else matches the baseline. After `attachments` and `derive`:
+`blobs_typed_by_bytes` is the number of untyped files read as media
+(expected about 2,400, mostly link-preview images), `blobs_by_kind.other`
+drops by it, `thumbnails_made` and `derivatives.thumb` rise by those that
+are images or videos, `derivatives.preview` and `.video` by any HEIC or
+video among them, `derivatives.anim` splits into `made` (animated) and
+`still`, and `derivative_bytes` rises by all of it. `blobs`, `blob_bytes`
+and every record count stay the same, and `derivatives_pending` is 0.
+
+**check-render.** Which messages are items does not change: 371,159 =
+355,107 + 16,052, 883 conversations, 0 render errors.
+
+- The two 4c-2a media sums hold: `media.gallery = images + videos`, and
+  `media.listed = in_conversations`.
+- `files.link_previews.with_image` rises from 1 towards 2,375, and
+  `no_image_other_files` falls from 2,374 by the same amount; what is left
+  are files whose bytes are not an image.
+- `files.animated` and `attachment:animated` count GIFs drawn moving;
+  `media:web_image` rises and `media:other` falls by any typed file drawn
+  as a part, and `media.gallery` rises with them.
+

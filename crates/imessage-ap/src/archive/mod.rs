@@ -18,6 +18,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("0003_blobs.sql"),
     include_str!("0004_decoder.sql"),
     include_str!("0005_derive.sql"),
+    include_str!("0006_animated.sql"),
 ];
 
 /// Path of archive.db.

@@ -127,6 +127,10 @@ pub const FEATURES: &[(&str, &str)] = &[
         "attachment:url",
         "A file the app can load: thumbnail, preview, playback and original URLs (originals only when opened)",
     ),
+    (
+        "attachment:animated",
+        "An animated GIF, drawn moving from its animated copy on the derived store",
+    ),
     // Attachment file states.
     ("file:ok", "The file and everything made from it are ready"),
     (
@@ -389,6 +393,9 @@ pub struct FileUrls {
     pub view: Option<String>,
     /// What a video or audio player plays.
     pub play: Option<String>,
+    /// An animated copy of an animated GIF, drawn inline in place of the
+    /// thumbnail (decision 0016). From the derived store, like the thumbnail.
+    pub anim: Option<String>,
     /// The file as it came from the backup.
     pub original: String,
     /// The original may be shown in the page; otherwise it only downloads.
@@ -972,7 +979,7 @@ pub(crate) fn file_state(
     }
 }
 
-/// The URL of `variant` (`thumb`, `preview`, `video`, `audio` or
+/// The URL of `variant` (`thumb`, `preview`, `video`, `audio`, `anim` or
 /// `original`) of the file with `sha256`. The server's `/api/files` route.
 pub fn file_url(sha256: &str, variant: &str) -> String {
     format!("/api/files/{sha256}/{variant}")
@@ -1006,7 +1013,8 @@ pub fn inline_mime(mime: Option<&str>) -> bool {
     })
 }
 
-/// A derivative row, as `load_attachments` reads it: kind and status.
+/// A derivative row, as `load_attachments` reads it: kind and status, the
+/// status `still` for a GIF with one frame (done, but no animated copy).
 pub(crate) type Derivative = (String, String);
 
 /// The URLs for a file of media kind `media` (`web_image`, `image`,
@@ -1024,6 +1032,7 @@ pub(crate) fn file_urls(
     let inline = inline_mime(mime) || matches!(media, "web_image" | "audio");
     let url = |v: &str| Some(file_url(sha256, v));
     let thumb = if done("thumb") { url("thumb") } else { None };
+    let anim = if done("anim") { url("anim") } else { None };
     let (view, play) = match media {
         "web_image" => (url("original"), None),
         "image" | "sticker" if done("preview") => (url("preview"), None),
@@ -1038,6 +1047,7 @@ pub(crate) fn file_urls(
         thumb,
         view,
         play,
+        anim,
         original,
         inline,
     }
@@ -1052,8 +1062,9 @@ fn load_attachments(
     let mut stmt = db.prepare_cached(&format!(
         "SELECT ma.message_id, a.guid, a.transfer_name, a.mime_type, a.uti, a.is_sticker,
                 a.hide_attachment, a.sha256, a.missing, a.total_bytes, b.media_kind,
-                (SELECT group_concat(d.kind || ':' || d.status) FROM derivative d
-                 WHERE d.sha256 = a.sha256)
+                (SELECT group_concat(d.kind || ':' ||
+                        CASE WHEN d.action = 'still' THEN 'still' ELSE d.status END)
+                 FROM derivative d WHERE d.sha256 = a.sha256)
          FROM message_attachment ma
          JOIN attachment a ON a.id = ma.attachment_id
          LEFT JOIN blob b ON b.sha256 = a.sha256
@@ -1543,6 +1554,12 @@ fn build(
             }
             if visible.iter().any(|a| a.urls.is_some()) {
                 f.push("attachment:url");
+            }
+            if visible
+                .iter()
+                .any(|a| a.urls.as_ref().is_some_and(|u| u.anim.is_some()))
+            {
+                f.push("attachment:animated");
             }
             if row.audio {
                 f.push("audio_message");

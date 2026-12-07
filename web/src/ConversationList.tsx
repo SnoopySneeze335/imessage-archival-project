@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { Conversation } from "./api";
 import { conversationTitle, digits, listTime, preview } from "./format";
-import { People, Person, Search } from "./icons";
+import { PanelLeft, People, Person, Search } from "./icons";
 import type { Theme } from "./theme";
 
 export type Sort = "recent" | "name";
@@ -13,6 +13,8 @@ interface Props {
   theme: Theme;
   onTheme: (t: Theme) => void;
   onSignOut: () => void;
+  /** Hides the list so the conversation fills the window (desktop only). */
+  onHide: () => void;
 }
 
 /** Matches the conversation's name or any participant's number or address. */
@@ -25,7 +27,7 @@ function matches(c: Conversation, title: string, query: string): boolean {
   return d.length >= 3 && c.addresses.some((a) => digits(a).includes(d));
 }
 
-export function ConversationList({ conversations, selected, onOpen, theme, onTheme, onSignOut }: Props) {
+export function ConversationList({ conversations, selected, onOpen, theme, onTheme, onSignOut, onHide }: Props) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>("recent");
   const titled = useMemo(() => conversations.map((c) => ({ c, title: conversationTitle(c) })), [conversations]);
@@ -63,16 +65,28 @@ export function ConversationList({ conversations, selected, onOpen, theme, onThe
             </button>
           </div>
         </div>
-        <label className="search">
-          <Search />
-          <input
-            type="search"
-            placeholder="Search"
-            aria-label="Search conversations"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
+        <div className="search-row">
+          <label className="search">
+            <Search />
+            <input
+              type="search"
+              placeholder="Search"
+              aria-label="Search conversations"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            className="sidebar-toggle"
+            onClick={onHide}
+            aria-label="Hide conversations"
+            title="Hide conversations"
+            data-testid="sidebar-hide"
+          >
+            <PanelLeft />
+          </button>
+        </div>
         <div className="segmented" role="group" aria-label="Sort conversations">
           <button type="button" aria-pressed={sort === "recent"} onClick={() => setSort("recent")}>
             Recent

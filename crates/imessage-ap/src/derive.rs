@@ -87,9 +87,16 @@ pub struct KindCounts {
     pub made: usize,
     /// Files browsers can use as they are: nothing written.
     pub original: usize,
+    /// GIFs with a single frame: nothing to animate, nothing written.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub still: usize,
     pub failed: usize,
     pub bytes_written: u64,
     pub pending_at_end: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// What one run did.
@@ -202,6 +209,7 @@ pub fn run(dirs: &Dirs, opts: &Options) -> Result<Summary> {
         started = counts.files_started,
         made = counts.total(|k| k.made),
         original = counts.total(|k| k.original),
+        still = counts.total(|k| k.still),
         failed = counts.total(|k| k.failed),
         pending = counts.total(|k| k.pending_at_end),
         interrupted,
@@ -420,6 +428,8 @@ fn make_all(
                     let k = counts.kind(o.kind);
                     if made.action == Action::Original {
                         k.original += 1;
+                    } else if made.action == Action::Still {
+                        k.still += 1;
                     } else {
                         k.made += 1;
                         k.bytes_written += made.bytes.unwrap_or(0);
@@ -626,7 +636,17 @@ pub fn plan(dirs: &Dirs, opts: &Options) -> Result<PlanReport> {
 fn projection(kind: Kind, p: &convert::Plan, size: u64) -> ((u64, u64), (f64, f64)) {
     let d = p.duration;
     match (kind, p.action) {
-        (_, Action::Original) => ((0, 0), (0.1, 0.2)),
+        (_, Action::Original | Action::Still) => ((0, 0), (0.1, 0.2)),
+        // An animated WebP of at most 480 px is usually a quarter to a half
+        // of the GIF; ImageMagick takes about half a second to three
+        // seconds per MB of GIF on one thread.
+        (Kind::Anim, _) => {
+            let mb = size as f64 / 1e6;
+            (
+                (size / 4, size / 2),
+                ((0.5 * mb).max(0.2), (3.0 * mb).max(0.5)),
+            )
+        }
         (Kind::Preview, _) => ((250_000, 450_000), (0.9, 1.6)),
         (_, Action::Remux) => ((size, size + size / 50), (0.2, 0.5 + d / 200.0)),
         (Kind::Audio, Action::Transcode) => {

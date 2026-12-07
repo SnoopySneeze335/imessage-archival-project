@@ -104,7 +104,25 @@ function Picture({ a }: { a: Attachment }) {
           open();
         }}
       >
-        <img src={urls.thumb} width={w} height={h} alt={name} loading="lazy" decoding="async" />
+        {urls.anim ? (
+          // An animated GIF moves from its animated copy on the derived
+          // store; with "reduce motion" set the still thumbnail is drawn,
+          // and the full-screen viewer still plays the original.
+          <picture>
+            <source media="(prefers-reduced-motion: reduce)" srcSet={urls.thumb} />
+            <img
+              src={urls.anim}
+              width={w}
+              height={h}
+              alt={name}
+              loading="lazy"
+              decoding="async"
+              data-testid="media-animated"
+            />
+          </picture>
+        ) : (
+          <img src={urls.thumb} width={w} height={h} alt={name} loading="lazy" decoding="async" />
+        )}
       </button>
       {viewer}
     </>

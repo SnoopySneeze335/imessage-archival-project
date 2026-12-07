@@ -232,7 +232,7 @@ pub fn canonical_dump(conn: &Connection) -> String {
         ),
         (
             "blob",
-            "SELECT sha256, size, media_kind FROM blob".into(),
+            "SELECT sha256, size, media_kind, byte_type, typed_by_bytes FROM blob".into(),
         ),
         (
             // Error text names the temporary data directory, so only its
@@ -255,14 +255,44 @@ pub fn canonical_dump(conn: &Connection) -> String {
     out
 }
 
-/// Turns a current archive back into schema 2 (Milestone 2b): no blobs,
-/// derivatives or file hashes, and no run kinds.
-/// Turns a current archive into what schema 3 (Milestone 3a) left: no record
-/// of which decoder tried each derivative.
+/// Turns a current archive into what schema 5 (Milestone 3b) left: no
+/// animated copies, no `still` action and no types read from bytes. Files
+/// typed by their bytes go back to `other`.
 #[allow(dead_code)]
+pub fn downgrade_to_v5(db: &Connection) {
+    db.execute_batch(
+        "DELETE FROM derivative WHERE kind = 'anim';
+         DELETE FROM derivative WHERE sha256 IN (SELECT sha256 FROM blob WHERE typed_by_bytes = 1);
+         UPDATE blob SET media_kind = 'other' WHERE typed_by_bytes = 1;
+         CREATE TABLE derivative_v5 (
+             sha256 TEXT NOT NULL REFERENCES blob (sha256),
+             kind TEXT NOT NULL CHECK (kind IN ('thumb', 'preview', 'audio', 'video')),
+             status TEXT NOT NULL CHECK (status IN ('pending', 'done', 'failed')),
+             recipe INTEGER NOT NULL,
+             path TEXT,
+             bytes INTEGER,
+             error TEXT,
+             made_at INTEGER,
+             decoder INTEGER NOT NULL DEFAULT 1,
+             action TEXT CHECK (action IN ('original', 'remux', 'transcode')),
+             PRIMARY KEY (sha256, kind)
+         );
+         INSERT INTO derivative_v5 SELECT * FROM derivative;
+         DROP TABLE derivative;
+         ALTER TABLE derivative_v5 RENAME TO derivative;
+         CREATE INDEX derivative_status ON derivative (status, kind);
+         ALTER TABLE blob DROP COLUMN byte_type;
+         ALTER TABLE blob DROP COLUMN typed_by_bytes;
+         PRAGMA user_version = 5;",
+    )
+    .unwrap();
+}
+
 /// Turns a current archive back into schema 4 (Milestone 3a follow-up): no
 /// derive runs and no derivative actions.
+#[allow(dead_code)]
 pub fn downgrade_to_v4(db: &Connection) {
+    downgrade_to_v5(db);
     db.execute_batch(
         "DROP TABLE derive_run;
          ALTER TABLE derivative DROP COLUMN action;
@@ -271,6 +301,9 @@ pub fn downgrade_to_v4(db: &Connection) {
     .unwrap();
 }
 
+/// Turns a current archive into what schema 3 (Milestone 3a) left: no record
+/// of which decoder tried each derivative.
+#[allow(dead_code)]
 pub fn downgrade_to_v3(db: &Connection) {
     downgrade_to_v4(db);
     db.execute_batch(
@@ -280,6 +313,9 @@ pub fn downgrade_to_v3(db: &Connection) {
     .unwrap();
 }
 
+/// Turns a current archive back into schema 2 (Milestone 2b): no blobs,
+/// derivatives or file hashes, and no run kinds.
+#[allow(dead_code)]
 pub fn downgrade_to_v2(db: &Connection) {
     downgrade_to_v3(db);
     db.execute_batch(
