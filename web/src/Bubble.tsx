@@ -479,7 +479,7 @@ export function Bubble({ item, group, revealed, onReveal, onThread, plain = fals
               {reactions && <Reactions reactions={reactions} side={side} />}
               <div
                 key={replay}
-                className={`bubble ${x.emoji ? "emoji" : x.card ? "card-bubble" : color}${tail && !x.card ? " tail" : ""}${bubbleFx}${ink ? " ink" : ""}`}
+                className={`bubble ${x.emoji ? "emoji" : x.card ? "balloon-bubble" : color}${tail && !x.card ? " tail" : ""}${bubbleFx}${ink ? " ink" : ""}`}
                 title={time}
                 onClick={(e) => {
                   if (ink) {

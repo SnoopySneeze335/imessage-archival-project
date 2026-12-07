@@ -78,19 +78,19 @@ export function BalloonCard({ card, text }: { card: Card; text: string | null })
   const header = !isLink ? (card.app_name ?? "App message") : null;
   const body = (
     <>
-      <span className={`card-icon kind-${card.kind}`} aria-hidden="true">
+      <span className={`balloon-card-icon kind-${card.kind}`} aria-hidden="true">
         {KIND_GLYPH[card.kind] ?? KIND_GLYPH.app}
       </span>
-      <span className="card-body">
-        {header && <span className="card-app">{header}</span>}
-        {card.poll?.update && <span className="card-title">Changed the poll</span>}
-        {title && !(header && title === header) && <span className="card-title">{title}</span>}
-        {content && card.subtitle && <span className="card-subtitle">{card.subtitle}</span>}
-        {content && card.summary && <span className="card-summary">{card.summary}</span>}
-        {card.check_in && <span className="card-subtitle">{checkInLine(card.check_in)}</span>}
+      <span className="balloon-card-body">
+        {header && <span className="balloon-card-app">{header}</span>}
+        {card.poll?.update && <span className="balloon-card-title">Changed the poll</span>}
+        {title && !(header && title === header) && <span className="balloon-card-title">{title}</span>}
+        {content && card.subtitle && <span className="balloon-card-subtitle">{card.subtitle}</span>}
+        {content && card.summary && <span className="balloon-card-summary">{card.summary}</span>}
+        {card.check_in && <span className="balloon-card-subtitle">{checkInLine(card.check_in)}</span>}
         {card.poll && <Poll poll={card.poll} />}
-        {!content && <span className="card-note">{emptyNote(card)}</span>}
-        {card.site && <span className="card-site">{card.site}</span>}
+        {!content && <span className="balloon-card-note">{emptyNote(card)}</span>}
+        {card.site && <span className="balloon-card-site">{card.site}</span>}
       </span>
     </>
   );
@@ -101,7 +101,7 @@ export function BalloonCard({ card, text }: { card: Card; text: string | null })
       {extra && <span className="text">{extra}</span>}
       {card.url ? (
         <a
-          className={`card${isLink ? " link-card" : ""}`}
+          className={`balloon-card${isLink ? " link-card" : ""}`}
           data-testid="card"
           data-kind={card.kind}
           data-read={card.read}
@@ -114,7 +114,7 @@ export function BalloonCard({ card, text }: { card: Card; text: string | null })
           {body}
         </a>
       ) : (
-        <span className="card" data-testid="card" data-kind={card.kind} data-read={card.read}>
+        <span className="balloon-card" data-testid="card" data-kind={card.kind} data-read={card.read}>
           {body}
         </span>
       )}

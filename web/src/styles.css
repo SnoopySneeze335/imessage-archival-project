@@ -110,7 +110,7 @@ code {
   padding: 1rem max(1rem, env(safe-area-inset-left));
 }
 
-.card {
+.auth-card {
   width: 100%;
   max-width: 24rem;
   background: var(--card);
@@ -892,13 +892,13 @@ button.secondary {
 
 /* ---- Link previews and app balloons (Balloon.tsx) ---- */
 
-.bubble.card-bubble {
+.bubble.balloon-bubble {
   padding: 0;
   background: transparent;
   max-width: min(20rem, 100%);
 }
 
-.card {
+.balloon-card {
   display: flex;
   gap: 0.6rem;
   align-items: flex-start;
@@ -911,12 +911,12 @@ button.secondary {
   min-width: 12rem;
 }
 
-a.card:hover .card-title,
-a.card:focus-visible .card-title {
+a.balloon-card:hover .balloon-card-title,
+a.balloon-card:focus-visible .balloon-card-title {
   text-decoration: underline;
 }
 
-.card-icon {
+.balloon-card-icon {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -930,14 +930,14 @@ a.card:focus-visible .card-title {
   font-weight: 700;
 }
 
-.card-body {
+.balloon-card-body {
   display: flex;
   flex-direction: column;
   gap: 0.1rem;
   min-width: 0;
 }
 
-.card-app {
+.balloon-card-app {
   color: var(--muted);
   font-size: 0.7rem;
   font-weight: 600;
@@ -945,16 +945,16 @@ a.card:focus-visible .card-title {
   text-transform: uppercase;
 }
 
-.card-title {
+.balloon-card-title {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 
-.card-subtitle {
+.balloon-card-subtitle {
   font-size: 0.85rem;
 }
 
-.card-summary {
+.balloon-card-summary {
   font-size: 0.85rem;
   color: var(--muted);
   display: -webkit-box;
@@ -964,14 +964,14 @@ a.card:focus-visible .card-title {
   overflow: hidden;
 }
 
-.card-site,
-.card-note {
+.balloon-card-site,
+.balloon-card-note {
   font-size: 0.75rem;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
 
-.card-note {
+.balloon-card-note {
   font-style: italic;
 }
 
