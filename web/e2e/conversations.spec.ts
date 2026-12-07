@@ -488,28 +488,32 @@ test("attachments: thumbnails inline, originals only when opened", async ({ page
   const missing = page.getByTestId("file-placeholder").filter({ hasText: "IMG_2401.HEIC" });
   await expect(missing).toContainText("Photo · HEIC · Not in the backup");
 
-  // Audio waits for Play.
+  // Players have no source until Play (Safari ignores preload="none").
   await scrollUpTo(page, "▶ audio_message: a voice message");
   const voice = page.getByTestId("media-audio").first();
-  await expect(voice).toHaveAttribute("preload", "none");
-  await expect(voice).toHaveAttribute("src", /\/audio$/);
+  await expect(voice).not.toHaveAttribute("src", /./);
+  expect(files).not.toContain("audio");
+  expect(files).not.toContain("original");
 
   // A video shows its thumbnail; the video loads only after Play.
   await scrollUpTo(page, "▶ media:video: a video");
   const video = page.getByTestId("media-video");
-  await expect(video).toHaveAttribute("src", /\/video$/);
-  await expect(video).toHaveAttribute("preload", "none");
   await expect(video).toHaveAttribute("poster", /\/thumb$/);
+  await expect(video).not.toHaveAttribute("src", /./);
   await expect.poll(() => files.includes("thumb")).toBe(true);
   expect(files).not.toContain("video");
-  // Play (muted, as a test may play without a tap): now the video loads.
-  await video.evaluate((v: HTMLVideoElement) => {
-    v.muted = true;
-    void v.play();
-  });
+  await page.getByRole("button", { name: "Play IMG_2301.MP4" }).click();
+  await expect(video).toHaveAttribute("src", /\/video$/);
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(0);
   expect(files).toContain("video");
   await shot(page, info, "media-video");
+
+  // Playing a voice message loads its conversion, not the CAF.
+  await scrollUpTo(page, "▶ audio_message: a voice message");
+  await page.getByRole("button", { name: "Play Voice message" }).first().click();
+  await expect(page.getByTestId("media-audio").first()).toHaveAttribute("src", /\/audio$/);
+  await expect.poll(() => files.includes("audio")).toBe(true);
+  expect(files).not.toContain("original");
 
   // A HEIC photo opens its preview, never the HEIC itself.
   await scrollUpTo(page, "▶ media:image: a HEIC photo, shown through its preview");

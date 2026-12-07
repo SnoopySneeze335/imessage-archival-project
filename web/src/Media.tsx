@@ -4,7 +4,7 @@
 // image, plays a video with no conversion, or downloads it: originals may
 // sit on disks that are asleep. A file not in the backup is a placeholder
 // with its name and type.
-import { type CSSProperties, useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Attachment } from "./api";
 import { mediaName } from "./format";
@@ -133,44 +133,88 @@ function Picture({ a }: { a: Attachment }) {
   );
 }
 
+/**
+ * Starts a player inside the reader's tap. The element has no `src` until
+ * then: Safari ignores `preload="none"` and would fetch the file while it
+ * is merely on screen, waking the disks the original sits on. Setting the
+ * source and calling play() in the same tap is also what Safari needs to
+ * play with sound.
+ */
+function startPlayer(el: HTMLMediaElement | null, src: string) {
+  if (!el) return;
+  el.src = src;
+  el.controls = true;
+  void el.play().catch(() => {
+    // Autoplay refused (no sound device, a policy): the controls are there.
+  });
+}
+
 function Video({ a }: { a: Attachment }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [started, setStarted] = useState(false);
   const urls = a.urls;
   if (!urls) return null;
   const [w, h] = drawnSize(a);
   const style = { width: w, aspectRatio: `${w} / ${h}` } as CSSProperties;
-  if (!urls.play) {
-    return (
-      <span className="media-thumb video-poster" style={style} data-testid="media-video-poster">
-        {urls.thumb && <img src={urls.thumb} width={w} height={h} alt={a.name ?? "Video"} />}
-      </span>
-    );
-  }
-  // The thumbnail is the poster; preload="none" means nothing else loads
-  // until the reader presses Play, which Safari also needs as the gesture.
+  const play = urls.play;
   return (
-    <video
-      className="media-video"
-      data-testid="media-video"
-      aria-label={a.name ?? "Video"}
-      style={style}
-      src={urls.play}
-      poster={urls.thumb ?? undefined}
-      controls
-      playsInline
-      preload="none"
-      onClick={(e) => e.stopPropagation()}
-    />
+    <span className="media-video-wrap" style={style} onClick={(e) => e.stopPropagation()}>
+      <video
+        ref={ref}
+        className="media-video"
+        data-testid="media-video"
+        aria-label={a.name ?? "Video"}
+        poster={urls.thumb ?? undefined}
+        playsInline
+        preload="none"
+      />
+      {!started && (
+        <button
+          type="button"
+          className="play-overlay"
+          data-testid="media-play"
+          aria-label={`Play ${a.name ?? "video"}`}
+          disabled={!play}
+          onClick={() => {
+            if (!play) return;
+            startPlayer(ref.current, play);
+            setStarted(true);
+          }}
+        >
+          <span className="play-badge" aria-hidden="true">
+            ▶
+          </span>
+        </button>
+      )}
+    </span>
   );
 }
 
 function Audio({ a, voice }: { a: Attachment; voice: boolean }) {
+  const ref = useRef<HTMLAudioElement>(null);
+  const [started, setStarted] = useState(false);
   const urls = a.urls;
+  const label = voice ? "Voice message" : (a.name ?? "Audio");
   if (!urls?.play) return <Placeholder a={a} label={voice ? "Voice message" : "Audio"} />;
+  const play = urls.play;
   return (
     <span className="media-audio" onClick={(e) => e.stopPropagation()}>
-      <span className="media-audio-label">{voice ? "Voice message" : (a.name ?? "Audio")}</span>
-      {/* preload="none": nothing is requested until Play. */}
-      <audio data-testid="media-audio" src={urls.play} controls preload="none" />
+      <span className="media-audio-label">{label}</span>
+      {!started && (
+        <button
+          type="button"
+          className="audio-play"
+          data-testid="media-audio-play"
+          aria-label={`Play ${label}`}
+          onClick={() => {
+            startPlayer(ref.current, play);
+            setStarted(true);
+          }}
+        >
+          <span aria-hidden="true">▶</span> Play
+        </button>
+      )}
+      <audio ref={ref} data-testid="media-audio" preload="none" hidden={!started} />
     </span>
   );
 }

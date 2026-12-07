@@ -54,8 +54,11 @@ it is, decision 0007), the variant serves the blob. Anything else is 404.
 
 So drawing a conversation reads only thumbnails from the SSD; an original
 is read when the reader opens a `web_image`, plays a video that needed no
-conversion or an audio file, or downloads it. Videos and audio use
-`preload="none"`: nothing beyond the poster loads until Play. Missing, no
+conversion or an audio file, or downloads it. Video and audio players
+have no source until the reader presses Play: Safari ignores
+`preload="none"` and fetches a file that is merely on screen (WebKit CI
+caught it). The tap sets the source and calls `play()`, which is also the
+gesture Safari needs to play with sound. Missing, no
 path and not-yet-copied files have no URLs and are drawn as a placeholder
 with the file's name and type.
 
